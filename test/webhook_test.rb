@@ -3,17 +3,19 @@
 require "test_helper"
 
 class WebhookTest < Minitest::Test
-  SECRET = Base64.strict_encode64("webhook secret")
+  SECRET = ["webhook secret"].pack("m0")
   BODY = '{"event_type":"hard_bounce","swg_uid":"02-1","idempotency_key":"k-1","recipient":"bob@example.com",' \
     '"timestamp":"2026-03-20T14:29:12.299483+00:00"}'
   NOW = Time.utc(2026, 3, 20, 14, 30)
 
+  # Written out once by hand, so that one test does not trust Sweego::Webhook.signature.
   def sign(id, timestamp, body, secret = SECRET)
-    Base64.strict_encode64(OpenSSL::HMAC.digest("SHA256", Base64.decode64(secret), "#{id}.#{timestamp}.#{body}"))
+    [OpenSSL::HMAC.digest("SHA256", secret.unpack1("m0"), "#{id}.#{timestamp}.#{body}")].pack("m0")
   end
 
-  def verify(signature: sign("msg_1", NOW.to_i, BODY), timestamp: NOW.to_i, secrets: [SECRET])
-    Sweego::Webhook.verify!(id: "msg_1", timestamp: timestamp.to_s, signature:, body: BODY, secrets:, now: NOW)
+  def verify(signature: sign("msg_1", NOW.to_i, BODY), timestamp: NOW.to_i, secrets: [SECRET], body: BODY)
+    headers = {"webhook-id" => "msg_1", "webhook-timestamp" => timestamp.to_s, "webhook-signature" => signature}
+    Sweego::Webhook.verify!(headers:, body:, secrets:, now: NOW)
   end
 
   def test_returns_the_event_of_a_signed_webhook
@@ -26,8 +28,14 @@ class WebhookTest < Minitest::Test
     assert_equal Time.utc(2026, 3, 20, 14, 29, 12.299483r), event.occurred_at
   end
 
+  def test_signature_matches_sweegos_scheme
+    signature = Sweego::Webhook.signature(id: "msg_1", timestamp: NOW.to_i, body: BODY, secret: SECRET)
+
+    assert_equal sign("msg_1", NOW.to_i, BODY), signature
+  end
+
   def test_accepts_any_of_several_secrets
-    other_secret = Base64.strict_encode64("other domain")
+    other_secret = ["other domain"].pack("m0")
 
     assert verify(signature: sign("msg_1", NOW.to_i, BODY, other_secret), secrets: [SECRET, other_secret])
   end
@@ -48,6 +56,14 @@ class WebhookTest < Minitest::Test
 
     assert_raises(Sweego::Webhook::InvalidSignatureError) do
       verify(timestamp: stale, signature: sign("msg_1", stale, BODY))
+    end
+  end
+
+  def test_refuses_a_signed_body_that_is_not_an_event
+    ["[]", "{}", "not json", '{"event_type":"delivered","timestamp":"yesterday"}'].each do |body|
+      assert_raises(Sweego::Webhook::InvalidPayloadError) do
+        verify(body:, signature: sign("msg_1", NOW.to_i, body))
+      end
     end
   end
 end

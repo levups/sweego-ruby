@@ -12,20 +12,8 @@ module Sweego
     READ_TIMEOUT_SECONDS = 30
     WRITE_TIMEOUT_SECONDS = 60
 
-    NETWORK_ERRORS = [
-      Net::OpenTimeout,
-      Net::ReadTimeout,
-      Net::WriteTimeout,
-      Errno::ECONNRESET,
-      Errno::ECONNREFUSED,
-      Errno::ETIMEDOUT,
-      Errno::EHOSTUNREACH,
-      Errno::ENETUNREACH,
-      Errno::EPIPE,
-      EOFError,
-      SocketError,
-      OpenSSL::SSL::SSLError
-    ].freeze
+    # Every transport failure: Net::*Timeout are Timeout::Errors, Errno::* SystemCallErrors, EOFError an IOError.
+    NETWORK_ERRORS = [Timeout::Error, SystemCallError, IOError, SocketError, OpenSSL::SSL::SSLError].freeze
 
     def initialize(api_key: ENV.fetch("SWEEGO_API_KEY", nil), base_url: BASE_URL)
       raise ArgumentError, "Sweego needs an API key: pass api_key: or set SWEEGO_API_KEY" if api_key.to_s.empty?
@@ -72,10 +60,10 @@ module Sweego
     end
 
     def parse(response)
-      status = response.code.to_i
-      raise error_class(status).new(status, response.body) unless (200..299).cover?(status)
+      return JSON.parse(response.body) if response.is_a?(Net::HTTPSuccess)
 
-      JSON.parse(response.body)
+      status = response.code.to_i
+      raise error_class(status).new(status, response.body)
     end
 
     def error_class(status)

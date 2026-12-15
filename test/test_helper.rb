@@ -8,7 +8,7 @@ require "sweego/mail"
 class Minitest::Test
   SEND_URL = "https://api.sweego.io/send"
 
-  def stub_send(status: 200, body: {transaction_id: "t-1", swg_uids: {"alice@example.com" => "02-1"}, credit_left: nil})
+  def stub_send(status: 200, body: {transaction_id: "t-1", swg_uids: {"alice@example.com" => "02-1"}})
     stub_request(:post, SEND_URL).to_return(status:, body: JSON.generate(body), headers: {"Content-Type" => "application/json"})
   end
 

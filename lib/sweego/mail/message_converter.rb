@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "base64"
-
 module Sweego
   module Mail
     # Turns a Mail::Message into the body of POST /send.
@@ -32,10 +30,11 @@ module Sweego
       end
 
       def call
+        fields = sweego_fields
         payload = addresses.merge("subject" => @message.subject, "headers" => headers, "attachments" => attachments)
-        payload.merge!(bodies) unless options.key?("template-id")
-        payload.merge!(options)
-        payload.reject { |_field, value| value.nil? || value.respond_to?(:empty?) && value.empty? }
+        payload.merge!(bodies) unless fields.key?("template-id")
+        payload.merge!(fields)
+        payload.reject { |_field, value| blank_field?(value) }
       end
 
       private
@@ -78,23 +77,25 @@ module Sweego
       end
 
       def headers
-        custom_headers = @message.header.fields.filter_map { |field| custom_header(field) }.to_h
-        raise_on_too_many_headers(custom_headers)
-        custom_headers
+        prefixed_headers.merge(unprefixed_headers)
       end
 
-      def custom_header(field)
-        name = field.name
-        return [name, field.value] if UNPREFIXED_HEADERS.include?(name.downcase)
-
-        [name.delete_prefix("X-").delete_prefix("x-"), field.value] if name.match?(/\AX-/i)
+      def prefixed_headers
+        fields = @message.header.fields.select { |field| field.name.match?(/\AX-/i) }
+        raise_on_too_many_headers(fields.size)
+        fields.to_h { |field| [field.name.sub(/\AX-/i, ""), field.value] }
       end
 
-      def raise_on_too_many_headers(custom_headers)
-        prefixed_count = custom_headers.keys.count { |name| !UNPREFIXED_HEADERS.include?(name.downcase) }
+      def unprefixed_headers
+        fields = @message.header.fields.select { |field| UNPREFIXED_HEADERS.include?(field.name.downcase) }
+        fields.to_h { |field| [field.name, field.value] }
+      end
+
+      def raise_on_too_many_headers(prefixed_count)
         return if prefixed_count <= CUSTOM_HEADERS_LIMIT
 
-        raise InvalidMessageError, "Sweego takes #{CUSTOM_HEADERS_LIMIT} X- headers at most, this message has #{prefixed_count}"
+        limit = "Sweego takes #{CUSTOM_HEADERS_LIMIT} X- headers at most"
+        raise InvalidMessageError, "#{limit}, this message has #{prefixed_count}"
       end
 
       def attachments
@@ -102,19 +103,19 @@ module Sweego
       end
 
       def attachment_payload(attachment)
-        content = Base64.strict_encode64(attachment.body.decoded)
-        return {"filename" => attachment.filename, "content" => content} unless attachment.inline?
+        payload = {"filename" => attachment.filename, "content" => [attachment.body.decoded].pack("m0")}
+        return payload unless attachment.inline?
 
-        {"filename" => attachment.filename, "content" => content, "disposition" => "inline", "content_id" => attachment.cid}
+        payload.merge("disposition" => "inline", "content_id" => attachment.cid)
       end
 
-      def options
-        @message.sweego_options.to_h do |option, value|
-          field = FIELD_BY_OPTION.fetch(option.to_sym) do
-            raise ArgumentError, "Unknown Sweego option #{option.inspect}, one of: #{FIELD_BY_OPTION.keys.join(", ")}"
-          end
-          [field, value]
-        end
+      def sweego_fields
+        @message.sweego_options.to_h { |option, value| [FIELD_BY_OPTION.fetch(option), value] }
+      end
+
+      # false stays: `track_opens: false` turns tracking off.
+      def blank_field?(value)
+        value.nil? || (value.respond_to?(:empty?) && value.empty?)
       end
     end
   end

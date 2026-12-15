@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "base64"
 require "json"
 require "openssl"
 require "time"
@@ -8,59 +7,78 @@ require "time"
 module Sweego
   # Sweego signs each webhook: https://learn.sweego.io/docs/webhooks/webhook_signature
   module Webhook
+    ID_HEADER = "webhook-id"
+    TIMESTAMP_HEADER = "webhook-timestamp"
+    SIGNATURE_HEADER = "webhook-signature"
     # Sweego states no window: five minutes rejects a replayed request and tolerates clock drift.
     TIMESTAMP_TOLERANCE_SECONDS = 300
 
     class InvalidSignatureError < Error; end
 
-    # The webhook-id, webhook-timestamp and webhook-signature headers, the raw body, and the secrets of the
-    # webhooks that may have sent it (one per domain), as Sweego gives them: base64.
-    def self.verify!(id:, timestamp:, signature:, body:, secrets:, now: Time.now)
+    class InvalidPayloadError < Error; end
+
+    # `headers`: anything answering `[]` with the request's headers (Rails' `request.headers`, a Hash).
+    # `secrets`: the secret of each webhook that may post here, base64 as Sweego gives it.
+    def self.verify!(headers:, body:, secrets:, now: Time.now)
+      timestamp = headers[TIMESTAMP_HEADER]
       raise InvalidSignatureError, "Sweego webhook too old or from the future" unless fresh?(timestamp, now)
-      raise InvalidSignatureError, "Sweego webhook signature mismatch" unless signed?(id, timestamp, signature, body, secrets)
+      raise InvalidSignatureError, "Sweego webhook signature mismatch" unless signed?(headers, body, secrets)
 
       Event.parse(body)
+    end
+
+    # The signature Sweego sends for this body: for an app's tests, which post signed webhooks.
+    def self.signature(id:, timestamp:, body:, secret:)
+      OpenSSL::HMAC.base64digest("SHA256", decode_secret(secret), "#{id}.#{timestamp}.#{body}")
     end
 
     def self.fresh?(timestamp, now)
       (now.to_i - timestamp.to_i).abs <= TIMESTAMP_TOLERANCE_SECONDS
     end
 
-    def self.signed?(id, timestamp, signature, body, secrets)
-      signed_content = "#{id}.#{timestamp}.#{body}"
+    def self.signed?(headers, body, secrets)
+      raise ArgumentError, "Sweego webhook secrets are missing" if Array(secrets).empty?
 
-      signing_keys(secrets).any? do |key|
-        expected = Base64.strict_encode64(OpenSSL::HMAC.digest("SHA256", key, signed_content))
-        OpenSSL.secure_compare(expected, signature.to_s)
+      Array(secrets).any? do |secret|
+        expected = signature(id: headers[ID_HEADER], timestamp: headers[TIMESTAMP_HEADER], body:, secret:)
+        OpenSSL.secure_compare(expected, headers[SIGNATURE_HEADER].to_s)
       end
     end
 
-    # An empty key would let anyone sign: a missing or malformed secret is a configuration error, raised loudly.
-    def self.signing_keys(secrets)
-      keys = Array(secrets).map { |secret| Base64.strict_decode64(secret.to_s) }
-      raise ArgumentError, "Sweego webhook secrets are missing or empty" if keys.empty? || keys.any?(&:empty?)
+    # An empty key would let anyone sign: a blank or malformed secret is a configuration error, raised loudly.
+    def self.decode_secret(secret)
+      key = secret.to_s.unpack1("m0")
+      raise ArgumentError, "A Sweego webhook secret is empty" if key.empty?
 
-      keys
+      key
     rescue ArgumentError => exception
-      raise ArgumentError, "Sweego webhook secrets must be base64, as Sweego gives them: #{exception.message}"
+      raise ArgumentError, "Sweego webhook secrets are base64, as Sweego gives them: #{exception.message}"
     end
 
-    private_class_method :fresh?, :signed?, :signing_keys
+    private_class_method :fresh?, :signed?, :decode_secret
 
     # One webhook: https://learn.sweego.io/docs/webhooks/payload
     Event = Data.define(:type, :swg_uid, :idempotency_key, :recipient, :occurred_at, :payload) do
       def self.parse(body)
         payload = JSON.parse(body)
+        raise InvalidPayloadError, "A Sweego event is a JSON object with an event_type" unless event?(payload)
 
         new(
-          type: payload.fetch("event_type"),
+          type: payload["event_type"],
           swg_uid: payload["swg_uid"],
           idempotency_key: payload["idempotency_key"],
           recipient: payload["recipient"],
           occurred_at: payload["timestamp"] && Time.iso8601(payload["timestamp"]),
           payload:
         )
+      rescue JSON::ParserError, ArgumentError => exception
+        raise InvalidPayloadError, "Not a Sweego event: #{exception.message}"
       end
+
+      def self.event?(payload)
+        payload.is_a?(Hash) && payload.key?("event_type")
+      end
+      private_class_method :event?
 
       def [](key)
         payload[key.to_s]

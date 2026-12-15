@@ -24,11 +24,11 @@ class DeliveryMethodTest < Minitest::Test
     assert_equal "t-1", message.sweego_delivery.transaction_id
   end
 
-  def test_returns_the_delivery_when_asked
+  def test_returns_the_delivery_with_the_mail_gems_return_response
     stub_send
+    message = build_message
+    message.delivery_method(Sweego::Mail::DeliveryMethod, api_key: "key", return_response: true)
 
-    delivery = Sweego::Mail::DeliveryMethod.new(api_key: "key", return_response: true).deliver!(build_message)
-
-    assert_equal "t-1", delivery.transaction_id
+    assert_equal "t-1", message.deliver!.transaction_id
   end
 end

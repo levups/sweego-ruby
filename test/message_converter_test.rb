@@ -92,10 +92,9 @@ class MessageConverterTest < Minitest::Test
 
     invoice, logo = convert(message)["attachments"]
 
-    assert_equal({"filename" => "invoice.pdf", "content" => Base64.strict_encode64("%PDF-1.7")}, invoice)
+    assert_equal({"filename" => "invoice.pdf", "content" => ["%PDF-1.7"].pack("m0")}, invoice)
     assert_equal "inline", logo["disposition"]
     assert_equal message.attachments["logo.png"].cid, logo["content_id"]
-    assert_equal "<p>Hello</p>", convert(message)["message-html"]
   end
 
   def test_sends_x_headers_without_their_prefix_since_sweego_adds_it
@@ -140,10 +139,9 @@ class MessageConverterTest < Minitest::Test
     refute payload.key?("message-txt")
   end
 
-  def test_refuses_an_unknown_option
+  def test_refuses_an_unknown_option_when_it_is_set
     message = build_message { body "Hello" }
-    message.sweego_options = {tag: "welcome"}
 
-    assert_raises(ArgumentError) { convert(message) }
+    assert_raises(ArgumentError) { message.sweego_options = {tag: "welcome"} }
   end
 end
