@@ -9,6 +9,9 @@ module Sweego
   # The message cannot be sent as it is: fix it before sending again.
   class InvalidMessageError < Error; end
 
+  # A 2xx Sweego answered without a readable body: the email went out, so sending again would send it twice.
+  class UnreadableAnswerError < Error; end
+
   class ConnectionError < Error
     include TransientError
   end

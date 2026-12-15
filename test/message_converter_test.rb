@@ -144,4 +144,64 @@ class MessageConverterTest < Minitest::Test
 
     assert_raises(ArgumentError) { message.sweego_options = {tag: "welcome"} }
   end
+
+  def test_a_blank_template_id_keeps_the_bodies
+    message = build_message { body "Hello" }
+    message.sweego_options = {template_id: nil}
+
+    assert_equal "Hello", convert(message)["message-txt"]
+  end
+
+  def test_options_change_only_through_the_setter
+    message = build_message { body "Hello" }
+
+    assert_raises(FrozenError) { message.sweego_options[:dry_run] = true }
+    message.sweego_options = {campaign_id: "spring"}
+    assert_raises(FrozenError) { message.sweego_options[:dry_run] = true }
+  end
+
+  def test_the_same_x_header_twice_counts_once_and_must_agree
+    message = build_message { body "Hello" }
+    2.times { message.header["X-App"] = "shop" }
+    assert_equal({"App" => "shop"}, convert(message)["headers"])
+
+    message.header["X-App"] = "erp"
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_refuses_what_sweego_cannot_send
+    {
+      "no To" => build_message {
+        self[:to] = nil
+        bcc "erin@example.com"
+        body "Hi"
+      },
+      "two From" => build_message {
+        from ["a@example.com", "b@example.com"]
+        body "Hi"
+      },
+      "two Reply-To" => build_message {
+        reply_to ["a@example.com", "b@example.com"]
+        body "Hi"
+      },
+      "a calendar part" => build_message do
+        text_part { body "Hi" }
+        part(content_type: "text/calendar; method=REQUEST", body: "BEGIN:VCALENDAR")
+      end,
+      "a calendar body" => build_message {
+        content_type "text/calendar"
+        body "BEGIN:VCALENDAR"
+      }
+    }.each do |case_name, message|
+      assert_raises(Sweego::InvalidMessageError, case_name) { convert(message) }
+    end
+  end
+
+  def test_refuses_list_unsubscribe_as_both_header_and_option
+    message = build_message { body "Hi" }
+    message.header["List-Unsubscribe"] = "<mailto:unsubscribe@example.com>"
+    message.sweego_options = {list_unsubscribe: {method: "one-click", value: "<https://example.com/u>"}}
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
 end

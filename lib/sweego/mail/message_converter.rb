@@ -20,6 +20,7 @@ module Sweego
       # https://learn.sweego.io/docs/emails/headers/custom_headers
       UNPREFIXED_HEADERS = ["list-unsubscribe", "list-unsubscribe-post"].freeze
       CUSTOM_HEADERS_LIMIT = 5
+      BODY_TYPES = ["text/plain", "text/html"].freeze
 
       def self.call(message)
         new(message).call
@@ -31,8 +32,10 @@ module Sweego
 
       def call
         fields = sweego_fields
+        raise_on_what_sweego_cannot_send(fields)
+
         payload = addresses.merge("subject" => @message.subject, "headers" => headers, "attachments" => attachments)
-        payload.merge!(bodies) unless fields.key?("template-id")
+        payload.merge!(bodies) if blank_field?(fields["template-id"])
         payload.merge!(fields)
         payload.reject { |_field, value| blank_field?(value) }
       end
@@ -47,6 +50,30 @@ module Sweego
           "bcc" => contacts(:bcc),
           "reply-to" => contacts(:reply_to).first
         }
+      end
+
+      # Sweego needs a To recipient, takes one From and one Reply-To, and no part but text, HTML and attachments.
+      def raise_on_what_sweego_cannot_send(fields)
+        refuse "Sweego needs a To recipient" if contacts(:to).empty?
+        refuse "Sweego takes one From address" if contacts(:from).size > 1
+        refuse "Sweego takes one Reply-To address" if contacts(:reply_to).size > 1
+        refuse "Sweego cannot send #{unsendable_types.join(", ")} parts" if unsendable_types.any?
+        refuse "Set List-Unsubscribe as a header or as the list_unsubscribe option, not both" if
+          fields.key?("list-unsub") && unprefixed_headers.key?("List-Unsubscribe")
+      end
+
+      def refuse(reason)
+        raise InvalidMessageError, reason
+      end
+
+      def unsendable_types
+        @unsendable_types ||= body_parts.to_set { |part| part.mime_type || "text/plain" } - BODY_TYPES
+      end
+
+      def body_parts
+        return [@message] unless @message.multipart?
+
+        @message.all_parts.reject { |part| part.multipart? || part.attachment? }
       end
 
       def contacts(field_name)
@@ -82,20 +109,28 @@ module Sweego
 
       def prefixed_headers
         fields = @message.header.fields.select { |field| field.name.match?(/\AX-/i) }
-        raise_on_too_many_headers(fields.size)
-        fields.to_h { |field| [field.name.sub(/\AX-/i, ""), field.value] }
+        value_by_name = fields.group_by { |field| field.name.sub(/\AX-/i, "") }
+          .transform_values { |same_name| same_name.to_set(&:value) }
+        raise_on_too_many_headers(value_by_name.size)
+        raise_on_conflicting_headers(value_by_name)
+        value_by_name.transform_values(&:first)
+      end
+
+      def raise_on_conflicting_headers(value_by_name)
+        conflicting_names = value_by_name.select { |_name, values| values.size > 1 }.keys
+        refuse "X-#{conflicting_names.join(", X-")} set twice with different values" if conflicting_names.any?
       end
 
       def unprefixed_headers
-        fields = @message.header.fields.select { |field| UNPREFIXED_HEADERS.include?(field.name.downcase) }
-        fields.to_h { |field| [field.name, field.value] }
+        @unprefixed_headers ||= @message.header.fields
+          .select { |field| UNPREFIXED_HEADERS.include?(field.name.downcase) }
+          .to_h { |field| [field.name, field.value] }
       end
 
       def raise_on_too_many_headers(prefixed_count)
         return if prefixed_count <= CUSTOM_HEADERS_LIMIT
 
-        limit = "Sweego takes #{CUSTOM_HEADERS_LIMIT} X- headers at most"
-        raise InvalidMessageError, "#{limit}, this message has #{prefixed_count}"
+        refuse "Sweego takes #{CUSTOM_HEADERS_LIMIT} X- headers at most, this message has #{prefixed_count}"
       end
 
       def attachments

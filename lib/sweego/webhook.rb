@@ -12,6 +12,8 @@ module Sweego
     SIGNATURE_HEADER = "webhook-signature"
     # Sweego states no window: five minutes rejects a replayed request and tolerates clock drift.
     TIMESTAMP_TOLERANCE_SECONDS = 300
+    # Sweego's secrets are 48 bytes; a short placeholder left from development could be guessed.
+    MINIMUM_SECRET_BYTES = 32
 
     class InvalidSignatureError < Error; end
 
@@ -39,16 +41,18 @@ module Sweego
     def self.signed?(headers, body, secrets)
       raise ArgumentError, "Sweego webhook secrets are missing" if Array(secrets).empty?
 
-      Array(secrets).any? do |secret|
-        expected = signature(id: headers[ID_HEADER], timestamp: headers[TIMESTAMP_HEADER], body:, secret:)
-        OpenSSL.secure_compare(expected, headers[SIGNATURE_HEADER].to_s)
+      # Every secret decoded first: a bad one later in the list must fail now, not on the first forged request.
+      keys = Array(secrets).map { |secret| decode_secret(secret) }
+      signed_content = "#{headers[ID_HEADER]}.#{headers[TIMESTAMP_HEADER]}.#{body}"
+      keys.any? do |key|
+        OpenSSL.secure_compare(OpenSSL::HMAC.base64digest("SHA256", key, signed_content), headers[SIGNATURE_HEADER].to_s)
       end
     end
 
     # An empty key would let anyone sign: a blank or malformed secret is a configuration error, raised loudly.
     def self.decode_secret(secret)
-      key = secret.to_s.unpack1("m0")
-      raise ArgumentError, "A Sweego webhook secret is empty" if key.empty?
+      key = secret.to_s.strip.unpack1("m0")
+      raise ArgumentError, "A Sweego webhook secret is shorter than Sweego's" if key.bytesize < MINIMUM_SECRET_BYTES
 
       key
     rescue ArgumentError => exception
@@ -104,8 +108,14 @@ module Sweego
         type == "complaint"
       end
 
+      # The recipient unsubscribed through Sweego's List-Unsubscribe.
       def unsubscribed?
-        type == "list_unsub" || type == "email_clicked_unsub"
+        type == "list_unsub"
+      end
+
+      # Someone, or a link scanner (`self["click"]["proxy"]`), clicked an unsubscribe link of the email.
+      def unsubscribe_link_clicked?
+        type == "email_clicked_unsub"
       end
 
       def opened?

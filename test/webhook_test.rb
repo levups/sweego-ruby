@@ -3,7 +3,7 @@
 require "test_helper"
 
 class WebhookTest < Minitest::Test
-  SECRET = ["webhook secret"].pack("m0")
+  SECRET = ["a webhook secret, as long as Sweego's own ones"].pack("m0")
   BODY = '{"event_type":"hard_bounce","swg_uid":"02-1","idempotency_key":"k-1","recipient":"bob@example.com",' \
     '"timestamp":"2026-03-20T14:29:12.299483+00:00"}'
   NOW = Time.utc(2026, 3, 20, 14, 30)
@@ -35,7 +35,7 @@ class WebhookTest < Minitest::Test
   end
 
   def test_accepts_any_of_several_secrets
-    other_secret = ["other domain"].pack("m0")
+    other_secret = ["the secret of another domain's webhook, long enough"].pack("m0")
 
     assert verify(signature: sign("msg_1", NOW.to_i, BODY, other_secret), secrets: [SECRET, other_secret])
   end
@@ -46,9 +46,23 @@ class WebhookTest < Minitest::Test
   end
 
   def test_refuses_to_verify_without_a_usable_secret
-    [[], [""], [nil], ["not base64!"]].each do |secrets|
+    short_secret = ["test"].pack("m0")
+    [[], [""], [nil], ["not base64!"], [short_secret], [SECRET, nil]].each do |secrets|
       assert_raises(ArgumentError) { verify(secrets:) }
     end
+  end
+
+  def test_reads_a_secret_with_a_trailing_newline
+    assert verify(secrets: ["#{SECRET}\n"])
+  end
+
+  def test_tells_a_list_unsubscription_from_a_click_on_an_unsubscribe_link
+    unsubscribed = Sweego::Webhook::Event.parse('{"event_type":"list_unsub"}')
+    clicked = Sweego::Webhook::Event.parse('{"event_type":"email_clicked_unsub"}')
+
+    assert_predicate unsubscribed, :unsubscribed?
+    refute_predicate clicked, :unsubscribed?
+    assert_predicate clicked, :unsubscribe_link_clicked?
   end
 
   def test_refuses_a_stale_webhook

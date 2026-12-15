@@ -62,6 +62,23 @@ class ClientTest < Minitest::Test
     refute_kind_of Sweego::TransientError, Sweego::InvalidRequestError.new(422, "")
   end
 
+  def test_an_unreadable_answer_to_an_accepted_send_is_not_worth_retrying
+    ["", "[]", "not json"].each do |body|
+      stub_request(:post, SEND_URL).to_return(status: 200, body:)
+
+      error = assert_raises(Sweego::UnreadableAnswerError) { client.send_email(subject: "Hello") }
+      refute_kind_of Sweego::TransientError, error
+    end
+  end
+
+  def test_wraps_a_garbled_answer_as_a_connection_error
+    [Net::HTTPBadResponse, Zlib::DataError].each do |error_class|
+      stub_request(:post, SEND_URL).to_raise(error_class)
+
+      assert_raises(Sweego::ConnectionError) { client.send_email(subject: "Hello") }
+    end
+  end
+
   def test_wraps_network_errors
     stub_request(:post, SEND_URL).to_timeout
 

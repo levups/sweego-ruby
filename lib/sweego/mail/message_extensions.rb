@@ -4,10 +4,13 @@ module Sweego
   module Mail
     # `message.sweego_options = {campaign_tags: ["welcome"]}` before delivery; `message.sweego_delivery` after.
     module MessageExtensions
+      NO_OPTIONS = {}.freeze
+
       attr_accessor :sweego_delivery
 
+      # Frozen: options change only through the setter, which checks them.
       def sweego_options
-        @sweego_options || {}
+        @sweego_options || NO_OPTIONS
       end
 
       # Checked here rather than at delivery: development and test rarely deliver through Sweego.

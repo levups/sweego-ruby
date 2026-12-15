@@ -3,6 +3,7 @@
 require "json"
 require "net/http"
 require "openssl"
+require "zlib"
 
 module Sweego
   class Client
@@ -12,8 +13,18 @@ module Sweego
     READ_TIMEOUT_SECONDS = 30
     WRITE_TIMEOUT_SECONDS = 60
 
-    # Every transport failure: Net::*Timeout are Timeout::Errors, Errno::* SystemCallErrors, EOFError an IOError.
-    NETWORK_ERRORS = [Timeout::Error, SystemCallError, IOError, SocketError, OpenSSL::SSL::SSLError].freeze
+    # Every transport failure: Net::*Timeout are Timeout::Errors, Errno::* SystemCallErrors, EOFError an IOError,
+    # and the garbled answers Net::HTTP reads or inflates.
+    NETWORK_ERRORS = [
+      Timeout::Error,
+      SystemCallError,
+      IOError,
+      SocketError,
+      OpenSSL::SSL::SSLError,
+      Net::HTTPBadResponse,
+      Net::HTTPHeaderSyntaxError,
+      Zlib::Error
+    ].freeze
 
     def initialize(api_key: ENV.fetch("SWEEGO_API_KEY", nil), base_url: BASE_URL)
       raise ArgumentError, "Sweego needs an API key: pass api_key: or set SWEEGO_API_KEY" if api_key.to_s.empty?
@@ -65,10 +76,19 @@ module Sweego
     end
 
     def parse(response)
-      return JSON.parse(response.body) if response.is_a?(Net::HTTPSuccess)
-
       status = response.code.to_i
-      raise error_class(status).new(status, response.body)
+      raise error_class(status).new(status, response.body) unless response.is_a?(Net::HTTPSuccess)
+
+      accepted_send(response.body)
+    end
+
+    def accepted_send(body)
+      parsed = JSON.parse(body.to_s)
+      raise TypeError, "not a JSON object" unless parsed.is_a?(Hash)
+
+      parsed
+    rescue JSON::ParserError, TypeError => exception
+      raise UnreadableAnswerError, "Sweego accepted the send but its answer is unreadable (#{exception.message})"
     end
 
     def error_class(status)
