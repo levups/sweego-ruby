@@ -128,7 +128,7 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
     <section aria-labelledby="origin-title">
       <h2 id="origin-title">Where it comes from</h2>
       <div class="prose">
-        <p>We wrote it for a production e-commerce app on Rails that sent its order, shipping and account emails through Sweego's SMTP relay, and moved them to Sweego's API. Over SMTP, the app learned little beyond "accepted". The API answers each send with an id per message, which the webhooks quote back, and rejects a bad message with an HTTP status the app can act on.</p>
+        <p>We wrote it for a production e-commerce app on Rails that sent its order, shipping and account emails through Sweego's SMTP relay, and moved them to Sweego's API. Over SMTP, Sweego tracks only the To recipient of an email. The API gives every message its own id, cc and bcc included, which the webhooks quote back, and rejects a bad message with an HTTP status the app can act on.</p>
         <p>Every field, header and format in the gem comes from Sweego's documentation, and the tests check them against it. They have not yet been checked against the live API, so a few points are marked "per Sweego's documentation" in the guide: if one turns out wrong, please <a href="https://github.com/levups/sweego-ruby/issues">open an issue</a>.</p>
         <p>This is not an official Sweego library. Level UP Solutions writes and maintains it, and Sweego has not reviewed it. For anything about your account, ask <a href="https://www.sweego.io">Sweego</a>; for the gem, ask us.</p>
       </div>
