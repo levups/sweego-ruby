@@ -72,32 +72,40 @@ content id) become Sweego's fields. `sweego_options` takes:
 | Option | Sweego field |
 | --- | --- |
 | `campaign_id`, `campaign_tags`, `campaign_type` | `campaign-id`, `campaign-tags` (5 at most), `campaign-type` |
-| `template_id`, `variables` | `template-id`, `variables`: the template replaces the message's bodies |
-| `list_unsubscribe` | `list-unsub` (`{method: "one-click", value: "https://..."}`): replaces Sweego's own unsubscribe handling |
+| `template_id`, `variables` | `template-id`, `variables`: the template replaces the message's bodies (a blank id keeps them) |
+| `list_unsubscribe` | `list-unsub` (`{method: "one-click", value: "<https://example.com/unsubscribe>"}`): replaces Sweego's own unsubscribe handling |
 | `track_opens` | `tracking_open` |
 | `expires` | `expires` (`"1 day"` or `"2026-08-20 16:31:00"`) |
 | `dry_run` | `dry-run`: Sweego checks the message without sending it |
 
 An unknown option raises `ArgumentError` as soon as it is set, not at delivery: a typo fails in tests and in
-development too, where the message rarely goes through Sweego.
+development too, where the message rarely goes through Sweego. `sweego_options` returns a frozen hash: to change an
+option, assign a new hash (`message.sweego_options = message.sweego_options.merge(dry_run: true)`).
 
 Per Sweego's documentation, it accepts 5 custom headers and adds `X-` to each name itself: a message's `X-`
-headers are sent without their prefix, and a sixth one raises `Sweego::InvalidMessageError` before anything is
-sent. `List-Unsubscribe` and `List-Unsubscribe-Post` go through as they are. Since every header gets the prefix,
-`Message-ID`, `In-Reply-To` and `References` cannot be set through the API as far as Sweego's documentation
-tells: threading replies needs SMTP.
+headers are sent without their prefix. `List-Unsubscribe` and `List-Unsubscribe-Post` go through as they are;
+every other header is dropped. Since every header gets the prefix, `Message-ID`, `In-Reply-To` and `References`
+cannot be set through the API as far as Sweego's documentation tells: threading replies needs SMTP.
+
+What Sweego cannot send raises `Sweego::InvalidMessageError` before anything is sent:
+
+- a message without a To recipient (Cc or Bcc alone), or with more than one From or Reply-To address;
+- a part that is neither text, HTML nor an attachment, such as a `text/calendar` invitation;
+- a sixth `X-` header, or the same `X-` header twice with different values;
+- `List-Unsubscribe` set both as a header and as the `list_unsubscribe` option.
 
 ## Errors
 
 | Error | When | Send again? |
 | --- | --- | --- |
-| `Sweego::ConnectionError` | timeout, refused or reset connection, TLS | yes |
+| `Sweego::ConnectionError` | timeout, refused or reset connection, TLS, garbled answer | yes |
 | `Sweego::ServerError` | 5xx | yes |
 | `Sweego::RateLimitError` | 429 | yes |
 | `Sweego::AuthenticationError` | 401: wrong or revoked API key | after fixing the key |
 | `Sweego::ForbiddenError` | 403: Sweego restricted the account | after Sweego lifts it |
 | `Sweego::InvalidRequestError` | 400, 404, 409, 413, 422 | no |
 | `Sweego::InvalidMessageError` | the message breaks a Sweego limit, caught before sending | no |
+| `Sweego::UnreadableAnswerError` | Sweego accepted the send, but its answer cannot be read | no: the email went out |
 
 The first three include `Sweego::TransientError`. Every API error carries `status` and `body`. A send that
 timed out may still have gone out, and Sweego takes no idempotency key: retrying it can send the email twice.
@@ -111,19 +119,33 @@ event = Sweego::Webhook.verify!(
   secrets: ["..."], # the base64 secret of each webhook that may post here
 )
 event.type            # "delivered", "hard_bounce", "complaint", "email_opened", ...
-event.hard_bounce?    # also sent?, delivered?, soft_bounce?, complaint?, unsubscribed?, opened?, clicked?, inbound?
+event.hard_bounce?    # also sent?, delivered?, soft_bounce?, complaint?, opened?, clicked?, inbound?
+event.unsubscribed?   # through List-Unsubscribe; unsubscribe_link_clicked? may be a link scanner
 event.swg_uid         # the message, as `swg_uids` returned it
 event.idempotency_key # the same on every redelivery of this event: deduplicate on it
 event["recipient"]    # any field of the payload
 ```
 
 A wrong signature, or a timestamp more than five minutes away, raises `Sweego::Webhook::InvalidSignatureError`.
-A signed body that is not a JSON object with an `event_type`, or whose `timestamp` is not a date, raises
-`Sweego::Webhook::InvalidPayloadError`. Missing, empty or non-base64 secrets raise `ArgumentError`: a configuration
-error, not a bad request.
+A signed body that is not a JSON object with an `event_type`, or whose `timestamp` is not a date string, raises
+`Sweego::Webhook::InvalidPayloadError`. A missing secret, or one that is not base64 or decodes to fewer than 32 bytes
+(Sweego's are 48), raises `ArgumentError`: a configuration error, not a bad request. Every secret of the list is
+checked on each request, so a bad one fails even when another one matches.
 
 In tests, `Sweego::Webhook.signature(id:, timestamp:, body:, secret:)` returns the signature Sweego would send, to
 post a signed webhook to your app.
+
+## Development
+
+```sh
+bundle install
+bundle exec rake test
+bundle exec rubocop
+bundle exec rake docs:highlight  # after editing a code block in docs/
+bundle exec rake docs:llms       # after editing the README or docs/
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says what a pull request needs.
 
 ## License
 
