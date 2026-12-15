@@ -71,7 +71,7 @@ module Sweego
           occurred_at: payload["timestamp"] && Time.iso8601(payload["timestamp"]),
           payload:
         )
-      rescue JSON::ParserError, ArgumentError => exception
+      rescue JSON::ParserError, ArgumentError, TypeError => exception
         raise InvalidPayloadError, "Not a Sweego event: #{exception.message}"
       end
 

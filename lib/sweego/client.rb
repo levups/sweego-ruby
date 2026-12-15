@@ -20,6 +20,7 @@ module Sweego
 
       @api_key = api_key
       @base_uri = URI(base_url)
+      raise ArgumentError, "base_url is an origin, scheme://host[:port], without a path" unless origin?(@base_uri)
     end
 
     # The body of POST /send: https://learn.sweego.io/docs/sending/how_to_send_email_by_api
@@ -33,6 +34,10 @@ module Sweego
     end
 
     private
+
+    def origin?(uri)
+      uri.host && uri.path.delete_suffix("/").empty?
+    end
 
     def email_payload(payload)
       {"channel" => "email", "provider" => "sweego"}.merge(payload.transform_keys(&:to_s))

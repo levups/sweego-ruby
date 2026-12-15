@@ -60,7 +60,8 @@ class WebhookTest < Minitest::Test
   end
 
   def test_refuses_a_signed_body_that_is_not_an_event
-    ["[]", "{}", "not json", '{"event_type":"delivered","timestamp":"yesterday"}'].each do |body|
+    ["[]", "{}", "not json", '{"event_type":"delivered","timestamp":"yesterday"}',
+      '{"event_type":"delivered","timestamp":1734000000}'].each do |body|
       assert_raises(Sweego::Webhook::InvalidPayloadError) do
         verify(body:, signature: sign("msg_1", NOW.to_i, body))
       end

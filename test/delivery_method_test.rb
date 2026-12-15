@@ -24,6 +24,19 @@ class DeliveryMethodTest < Minitest::Test
     assert_equal "t-1", message.sweego_delivery.transaction_id
   end
 
+  def test_a_nil_api_key_setting_falls_back_to_the_environment
+    stub_send
+    ENV["SWEEGO_API_KEY"] = "from-env"
+    message = build_message
+    message.delivery_method(Sweego::Mail::DeliveryMethod, api_key: nil)
+
+    message.deliver
+
+    assert_requested(:post, SEND_URL, headers: {"Api-Key" => "from-env"})
+  ensure
+    ENV.delete("SWEEGO_API_KEY")
+  end
+
   def test_returns_the_delivery_with_the_mail_gems_return_response
     stub_send
     message = build_message

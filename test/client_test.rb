@@ -68,6 +68,11 @@ class ClientTest < Minitest::Test
     assert_raises(Sweego::ConnectionError) { client.send_email(subject: "Hello") }
   end
 
+  def test_refuses_a_base_url_with_a_path_it_would_drop
+    assert_raises(ArgumentError) { Sweego::Client.new(api_key: "key", base_url: "https://mock.example.com/sweego") }
+    assert Sweego::Client.new(api_key: "key", base_url: "http://localhost:4000/")
+  end
+
   def test_needs_an_api_key
     assert_raises(ArgumentError) { Sweego::Client.new(api_key: nil) }
   end
