@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sweego Guide</title>
+<meta name="description" content="Install the sweego gem, find your Sweego API key, send single and bulk emails, use templates and the mail gem, set Sweego's options and headers, handle errors and retries, verify webhooks, and test your app.">
+<link rel="canonical" href="https://levups.github.io/sweego-ruby/guide.html">
+<meta property="og:title" content="Sweego Guide">
+<meta property="og:description" content="Install the sweego gem, find your Sweego API key, send single and bulk emails, use templates and the mail gem, set Sweego's options and headers, handle errors and retries, verify webhooks, and test your app.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://levups.github.io/sweego-ruby/guide.html">
+<meta property="og:site_name" content="Level UP Solutions">
+<meta property="og:image" content="https://levups.github.io/sweego-ruby/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Sweego, unofficial Ruby gem: email through the Sweego API from Ruby, with verified webhooks.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#b0246a">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&amp;family=Inter+Tight:wght@400;600&amp;family=Fira+Code&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="page">
+  <nav class="site-nav" aria-label="Site">
+    <a class="brand" href="./">Sweego</a>
+    <a href="guide.html" aria-current="page">Guide</a>
+    <a href="https://github.com/levups/sweego-ruby">GitHub</a>
+  </nav>
+
+  <main id="content">
+    <header>
+      <h1 class="page-title">Guide</h1>
+      <p class="lede">Everything the gem does, from your first email to verified webhooks, with what Sweego expects at each step. New to Sweego? Start with <a href="#before">Before you start</a>.</p>
+      <ul class="toc">
+        <li><a href="#before">Before you start</a></li>
+        <li><a href="#installation">Installation</a></li>
+        <li><a href="#api-key">The API key</a></li>
+        <li><a href="#sending">Sending an email</a></li>
+        <li><a href="#bulk">Bulk sends</a></li>
+        <li><a href="#templates">Templates</a></li>
+        <li><a href="#mail">With the mail gem</a></li>
+        <li><a href="#options">Sweego options</a></li>
+        <li><a href="#attachments">Attachments and inline images</a></li>
+        <li><a href="#headers">Custom headers</a></li>
+        <li><a href="#errors">Errors</a></li>
+        <li><a href="#retries">Retries</a></li>
+        <li><a href="#dry-runs">Dry runs</a></li>
+        <li><a href="#webhooks">Webhooks</a></li>
+        <li><a href="#testing">Testing your app</a></li>
+        <li><a href="#limits">What is not verified yet</a></li>
+      </ul>
+    </header>
+
+    <section class="agent" id="agent" aria-labelledby="agent-title">
+      <h2 id="agent-title">Install with a coding agent</h2>
+      <p>Using Claude Code, Cursor, Codex or another coding agent? Paste this prompt in your project. It points the agent at this documentation, written out for it in one file, and asks for the safe defaults.</p>
+<pre><code class="language-plaintext" id="agent-prompt">Add the sweego gem to this project to send email through the Sweego API.
+
+Read https://levups.github.io/sweego-ruby/llms-full.txt first. If this is a Rails app, use sweego-rails instead and read https://levups.github.io/sweego-rails/llms-full.txt.
+
+- Add gem "sweego" to the Gemfile and run bundle install.
+- Read the API key from SWEEGO_API_KEY or the app's encrypted secrets. Never write it in the code.
+- Send with Sweego::Client, or with Sweego::Mail::DeliveryMethod if the app builds Mail::Message objects.
+- Retry Sweego::TransientError only. A send that timed out may have gone out: say where a retry could send an email twice.
+- If the app receives Sweego webhooks, verify them with Sweego::Webhook.verify! on the raw request body and skip an event whose idempotency_key was already handled.
+- In tests, stub https://api.sweego.io with WebMock. Never call the live API.
+
+Then show me the diff and list what I must set up in the Sweego dashboard myself.</code></pre>
+      <button class="copy" type="button" data-copies="agent-prompt">Copy the prompt</button>
+      <p class="agent-links"><a href="llms.txt">llms.txt</a>: an index of this site for agents. <a href="llms-full.txt">llms-full.txt</a>: the README and the guide in one Markdown file.</p>
+    </section>
+
+    <section id="before" aria-labelledby="before-title">
+      <h2 id="before-title">Before you start</h2>
+      <div class="prose">
+
+        <p><a href="https://www.sweego.io">Sweego</a> is a French service that sends email (and SMS) on behalf of an application, and keeps its data in France. Your app hands it a message over HTTPS; Sweego delivers it, and can tell your app later what happened to it.</p>
+        <p>Two things to set up in your Sweego account first. Sweego's own documentation walks through both, with screenshots:</p>
+        <ol>
+          <li><strong>A verified sending domain.</strong> Sweego only sends from a domain whose DNS records prove you own it, and it recommends a subdomain such as <code>mail.example.com</code>, which keeps the reputation of your main domain apart. See <a href="https://learn.sweego.io/docs/domains/setup_domain">Set up a domain</a>.</li>
+          <li><strong>An API key.</strong> An API key is a long secret string that your app sends with each request, so Sweego knows the request comes from you and which account to charge. In the Sweego app, open Home › Email › Continue to credentials, or Credentials in the menu at the top right, then click "Create API Key". Give it a name and, if you like, restrict it to some of your domains. Copy the key right away: Sweego shows it only once. See <a href="https://learn.sweego.io/docs/auth/api_keys">API keys</a>.</li>
+        </ol>
+        <p>Treat the key like a password: whoever holds it can send email in your name. Keep it out of your code and your repository.</p>
+      </div>
+    </section>
+
+    <section id="installation" aria-labelledby="installation-title">
+      <h2 id="installation-title">Installation</h2>
+      <div class="prose">
+
+<pre><code class="language-ruby"><span class="c1"># Gemfile</span>
+<span class="n">gem</span> <span class="s2">"sweego"</span></code></pre>
+        <p>Then run <code>bundle install</code>. The gem needs Ruby 3.3 or later. It depends only on <code>json</code> and <code>base64</code>; the mail gem integration uses the mail gem your app already has, version 2.8 or later.</p>
+        <p>In a Rails app, install <a href="https://levups.github.io/sweego-rails/">Sweego Rails</a> instead: it brings this gem along and plugs it into Action Mailer.</p>
+        <p class="caveat">This is not an official Sweego library. It is written and maintained by Level UP Solutions, and Sweego has not reviewed it.</p>
+      </div>
+    </section>
+
+    <section id="api-key" aria-labelledby="api-key-title">
+      <h2 id="api-key-title">The API key</h2>
+      <div class="prose">
+
+        <p>The client reads the key from the <code>SWEEGO_API_KEY</code> environment variable, or takes it as an argument:</p>
+<pre><code class="language-ruby"><span class="n">client</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Client</span><span class="p">.</span><span class="nf">new</span>                    <span class="c1"># reads SWEEGO_API_KEY</span>
+<span class="n">client</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Client</span><span class="p">.</span><span class="nf">new</span><span class="p">(</span><span class="ss">api_key: </span><span class="n">api_key</span><span class="p">)</span>  <span class="c1"># from your secrets store</span></code></pre>
+        <p>Without a key, <code>Sweego::Client.new</code> raises <code>ArgumentError</code> right away, rather than at the first send. A client holds no connection, so building one per send costs nothing.</p>
+      </div>
+    </section>
+
+    <section id="sending" aria-labelledby="sending-title">
+      <h2 id="sending-title">Sending an email</h2>
+      <div class="prose">
+
+<pre><code class="language-ruby"><span class="n">delivery</span> <span class="o">=</span> <span class="n">client</span><span class="p">.</span><span class="nf">send_email</span><span class="p">(</span>
+  <span class="s2">"from"</span> <span class="o">=&gt;</span> <span class="p">{</span><span class="ss">email: </span><span class="s2">"shop@example.com"</span><span class="p">,</span> <span class="ss">name: </span><span class="s2">"Example Shop"</span><span class="p">},</span>
+  <span class="s2">"recipients"</span> <span class="o">=&gt;</span> <span class="p">[{</span><span class="ss">email: </span><span class="s2">"alice@example.com"</span><span class="p">,</span> <span class="ss">name: </span><span class="s2">"Alice"</span><span class="p">}],</span>
+  <span class="s2">"reply-to"</span> <span class="o">=&gt;</span> <span class="p">{</span><span class="ss">email: </span><span class="s2">"support@example.com"</span><span class="p">},</span>
+  <span class="s2">"subject"</span> <span class="o">=&gt;</span> <span class="s2">"Your order shipped"</span><span class="p">,</span>
+  <span class="s2">"message-txt"</span> <span class="o">=&gt;</span> <span class="s2">"It is on its way."</span><span class="p">,</span>
+  <span class="s2">"message-html"</span> <span class="o">=&gt;</span> <span class="s2">"&lt;p&gt;It is on its way.&lt;/p&gt;"</span><span class="p">,</span>
+  <span class="s2">"campaign-tags"</span> <span class="o">=&gt;</span> <span class="p">[</span><span class="s2">"order-shipped"</span><span class="p">]</span>
+<span class="p">)</span></code></pre>
+        <p>The hash is the body of Sweego's <a href="https://learn.sweego.io/docs/sending/how_to_send_email_by_api"><code>POST /send</code></a>, field for field, with Sweego's own names: <code>recipients</code>, <code>cc</code>, <code>bcc</code>, <code>reply-to</code>, <code>subject</code>, <code>message-txt</code>, <code>message-html</code>, <code>attachments</code>, <code>headers</code> and the options below. The gem fills in <code>channel</code> and <code>provider</code>, which are always <code>"email"</code> and <code>"sweego"</code>. Keys can be strings or symbols.</p>
+        <p>Every address in <code>recipients</code> sees the others, as in an email you write to several people. To send the same message to people who should not see each other, use a <a href="#bulk">bulk send</a>.</p>
+        <h3>What comes back</h3>
+        <table class="options">
+          <thead><tr><th scope="col">Method</th><th scope="col">What it holds</th></tr></thead>
+          <tbody>
+            <tr><td><code>transaction_id</code></td><td>The id of this call. Sweego's logs and every webhook about these messages carry it.</td></tr>
+            <tr><td><code>swg_uids</code></td><td>One id per message sent: Sweego sends a separate message to each <code>cc</code> and <code>bcc</code> address, so a send can produce several. Webhooks name the message they are about with this id (<code>swg_uid</code>). Per Sweego's documentation, the hash maps each recipient to its id.</td></tr>
+            <tr><td><code>credit_left</code></td><td>The credit left on your account, when Sweego returns it.</td></tr>
+          </tbody>
+        </table>
+        <p>Store <code>transaction_id</code> or the <code>swg_uids</code> next to the record the email is about (the order, the user) if you want to match webhooks to it later.</p>
+      </div>
+    </section>
+
+    <section id="bulk" aria-labelledby="bulk-title">
+      <h2 id="bulk-title">Bulk sends</h2>
+      <div class="prose">
+
+        <p><code>send_bulk_email</code> posts to <code>/send/bulk/email</code>. Each recipient gets an email of their own, with their own <code>variables</code>, and nobody sees anyone else's address:</p>
+<pre><code class="language-ruby"><span class="n">client</span><span class="p">.</span><span class="nf">send_bulk_email</span><span class="p">(</span>
+  <span class="s2">"from"</span> <span class="o">=&gt;</span> <span class="p">{</span><span class="ss">email: </span><span class="s2">"shop@example.com"</span><span class="p">,</span> <span class="ss">name: </span><span class="s2">"Example Shop"</span><span class="p">},</span>
+  <span class="s2">"recipients"</span> <span class="o">=&gt;</span> <span class="p">[</span>
+    <span class="p">{</span><span class="ss">email: </span><span class="s2">"alice@example.com"</span><span class="p">,</span> <span class="ss">variables: </span><span class="p">{</span><span class="ss">first_name: </span><span class="s2">"Alice"</span><span class="p">}},</span>
+    <span class="p">{</span><span class="ss">email: </span><span class="s2">"bob@example.com"</span><span class="p">,</span> <span class="ss">variables: </span><span class="p">{</span><span class="ss">first_name: </span><span class="s2">"Bob"</span><span class="p">}}</span>
+  <span class="p">],</span>
+  <span class="s2">"subject"</span> <span class="o">=&gt;</span> <span class="s2">"Our spring sale starts today"</span><span class="p">,</span>
+  <span class="s2">"template-id"</span> <span class="o">=&gt;</span> <span class="s2">"your-template-id"</span><span class="p">,</span>
+  <span class="s2">"campaign-type"</span> <span class="o">=&gt;</span> <span class="s2">"newsletter"</span>
+<span class="p">)</span></code></pre>
+        <p>Per Sweego's documentation, a bulk send takes 2 to 200 recipients, no <code>cc</code> or <code>bcc</code>, and at most 20 MB of content and attachments, counted once for the whole batch. For more people, split them into batches of 200. The gem passes the list as it is: Sweego checks these limits and answers <code>422</code>, which raises <code>Sweego::InvalidRequestError</code>.</p>
+      </div>
+    </section>
+
+    <section id="templates" aria-labelledby="templates-title">
+      <h2 id="templates-title">Templates</h2>
+      <div class="prose">
+
+        <p>A template is an email you design in Sweego's editor, with placeholders. Send its id in <code>template-id</code>, and the values of its placeholders in <code>variables</code>:</p>
+<pre><code class="language-ruby"><span class="n">client</span><span class="p">.</span><span class="nf">send_email</span><span class="p">(</span>
+  <span class="s2">"from"</span> <span class="o">=&gt;</span> <span class="p">{</span><span class="ss">email: </span><span class="s2">"shop@example.com"</span><span class="p">},</span>
+  <span class="s2">"recipients"</span> <span class="o">=&gt;</span> <span class="p">[{</span><span class="ss">email: </span><span class="s2">"alice@example.com"</span><span class="p">}],</span>
+  <span class="s2">"subject"</span> <span class="o">=&gt;</span> <span class="s2">"Welcome"</span><span class="p">,</span>
+  <span class="s2">"template-id"</span> <span class="o">=&gt;</span> <span class="s2">"your-template-id"</span><span class="p">,</span>
+  <span class="s2">"variables"</span> <span class="o">=&gt;</span> <span class="p">{</span><span class="ss">first_name: </span><span class="s2">"Alice"</span><span class="p">}</span>
+<span class="p">)</span></code></pre>
+        <ul>
+          <li>A template replaces the HTML body: Sweego refuses a send with both <code>template-id</code> and <code>message-html</code> (422).</li>
+          <li>With <code>send_email</code>, variables work with a single recipient only, and its <code>cc</code> and <code>bcc</code> see that recipient's version. For several people, each with their own variables, use a <a href="#bulk">bulk send</a>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="mail" aria-labelledby="mail-title">
+      <h2 id="mail-title">With the mail gem</h2>
+      <div class="prose">
+
+        <p>If your app builds <code>Mail::Message</code> objects, require <code>sweego/mail</code> and make Sweego their delivery method:</p>
+<pre><code class="language-ruby"><span class="nb">require</span> <span class="s2">"sweego/mail"</span>
+
+<span class="no">Mail</span><span class="p">.</span><span class="nf">defaults</span> <span class="k">do</span>
+  <span class="n">delivery_method</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Mail</span><span class="o">::</span><span class="no">DeliveryMethod</span><span class="p">,</span> <span class="ss">api_key: </span><span class="no">ENV</span><span class="p">.</span><span class="nf">fetch</span><span class="p">(</span><span class="s2">"SWEEGO_API_KEY"</span><span class="p">)</span>
+<span class="k">end</span>
+
+<span class="n">message</span> <span class="o">=</span> <span class="no">Mail</span><span class="p">.</span><span class="nf">new</span> <span class="k">do</span>
+  <span class="n">from</span> <span class="s2">"Example Shop &lt;shop@example.com&gt;"</span>
+  <span class="n">to</span> <span class="s2">"alice@example.com"</span>
+  <span class="n">subject</span> <span class="s2">"Your order shipped"</span>
+  <span class="n">text_part</span> <span class="p">{</span> <span class="n">body</span> <span class="s2">"It is on its way."</span> <span class="p">}</span>
+  <span class="n">html_part</span> <span class="k">do</span>
+    <span class="n">content_type</span> <span class="s2">"text/html; charset=UTF-8"</span>
+    <span class="n">body</span> <span class="s2">"&lt;p&gt;It is on its way.&lt;/p&gt;"</span>
+  <span class="k">end</span>
+<span class="k">end</span>
+<span class="n">message</span><span class="p">.</span><span class="nf">sweego_options</span> <span class="o">=</span> <span class="p">{</span><span class="ss">campaign_tags: </span><span class="p">[</span><span class="s2">"order-shipped"</span><span class="p">],</span> <span class="ss">campaign_type: </span><span class="s2">"transac"</span><span class="p">}</span>
+<span class="n">message</span><span class="p">.</span><span class="nf">deliver</span>
+
+<span class="n">message</span><span class="p">.</span><span class="nf">sweego_delivery</span><span class="p">.</span><span class="nf">transaction_id</span></code></pre>
+        <p>From, To, Cc, Bcc, Reply-To, the subject, the text and HTML parts, the attachments and the <a href="#headers"><code>X-</code> headers</a> become Sweego's fields. A message with only an HTML body sends no text part, and the reverse.</p>
+        <table class="options">
+          <thead><tr><th scope="col">Setting</th><th scope="col">What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>api_key</code></td><td>The API key. Left out, the client reads <code>SWEEGO_API_KEY</code>.</td></tr>
+            <tr><td><code>base_url</code></td><td>Another address for the API, <code>https://api.sweego.io</code> by default.</td></tr>
+            <tr><td><code>return_response: true</code></td><td>Makes <code>deliver!</code> return the delivery instead of the delivery method, as the mail gem's SMTP method does with its response.</td></tr>
+          </tbody>
+        </table>
+        <p>After delivery, <code>message.sweego_delivery</code> holds what Sweego answered: the same object as <a href="#sending"><code>send_email</code></a> returns.</p>
+      </div>
+    </section>
+
+    <section id="options" aria-labelledby="options-title">
+      <h2 id="options-title">Sweego options</h2>
+      <div class="prose">
+
+        <p>With the mail gem, Sweego's own options go in <code>message.sweego_options</code>, a hash set before delivery. With the plain client, write the Sweego field in the payload directly.</p>
+        <table class="options">
+          <thead><tr><th scope="col">Option and Sweego field</th><th scope="col">What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>campaign_id</code><br><code>campaign-id</code></td><td>An id of your choosing, recorded in Sweego's logs and webhooks, to group messages.</td></tr>
+            <tr><td><code>campaign_tags</code><br><code>campaign-tags</code></td><td>Up to 5 tags, each 1 to 20 letters, digits or hyphens, to filter logs and statistics. Webhooks about opens and clicks don't carry them.</td></tr>
+            <tr><td><code>campaign_type</code><br><code>campaign-type</code></td><td><code>"transac"</code>, <code>"newsletter"</code> or <code>"market"</code>. For the last two, Sweego adds its own unsubscribe header and collects the unsubscribes for you.</td></tr>
+            <tr><td><code>template_id</code><br><code>template-id</code></td><td>A <a href="#templates">template</a> built in Sweego. It replaces the message's bodies.</td></tr>
+            <tr><td><code>variables</code><br><code>variables</code></td><td>The values of the template's placeholders.</td></tr>
+            <tr><td><code>list_unsubscribe</code><br><code>list-unsub</code></td><td>Your own unsubscribe header, as <code>{method: "one-click", value: "https://..."}</code>. It replaces Sweego's, and Sweego then stops collecting unsubscribes for that message: leave it out unless you handle them yourself.</td></tr>
+            <tr><td><code>track_opens</code><br><code>tracking_open</code></td><td><code>false</code> turns off open tracking for this message.</td></tr>
+            <tr><td><code>expires</code><br><code>expires</code></td><td>A date after which the email may be deleted from the inbox: <code>"1 day"</code>, or a date and time such as <code>"2026-08-20 16:31:00"</code>, per Sweego's documentation.</td></tr>
+            <tr><td><code>dry_run</code><br><code>dry-run</code></td><td><code>true</code>: Sweego takes the message without delivering it. See <a href="#dry-runs">Dry runs</a>.</td></tr>
+          </tbody>
+        </table>
+        <p>An option the gem doesn't know raises <code>ArgumentError</code> before anything is sent, so a typo doesn't quietly drop a setting.</p>
+      </div>
+    </section>
+
+    <section id="attachments" aria-labelledby="attachments-title">
+      <h2 id="attachments-title">Attachments and inline images</h2>
+      <div class="prose">
+
+        <p>With the mail gem, attach files as usual; the gem base64-encodes them into Sweego's <code>attachments</code>:</p>
+<pre><code class="language-ruby"><span class="n">message</span><span class="p">.</span><span class="nf">attachments</span><span class="p">[</span><span class="s2">"invoice.pdf"</span><span class="p">]</span> <span class="o">=</span> <span class="no">File</span><span class="p">.</span><span class="nf">binread</span><span class="p">(</span><span class="s2">"invoice.pdf"</span><span class="p">)</span>
+
+<span class="n">message</span><span class="p">.</span><span class="nf">attachments</span><span class="p">.</span><span class="nf">inline</span><span class="p">[</span><span class="s2">"logo.png"</span><span class="p">]</span> <span class="o">=</span> <span class="no">File</span><span class="p">.</span><span class="nf">binread</span><span class="p">(</span><span class="s2">"logo.png"</span><span class="p">)</span>
+<span class="n">logo_url</span> <span class="o">=</span> <span class="n">message</span><span class="p">.</span><span class="nf">attachments</span><span class="p">[</span><span class="s2">"logo.png"</span><span class="p">].</span><span class="nf">url</span> <span class="c1"># "cid:...", for &lt;img src&gt; in the HTML part</span></code></pre>
+        <p>An inline image is sent with <code>"disposition" =&gt; "inline"</code> and its <code>content_id</code>, so the HTML can show it with <code>&lt;img src="cid:..."&gt;</code>. With the plain client, write the same fields yourself: <code>{"filename" =&gt; "invoice.pdf", "content" =&gt; Base64.strict_encode64(bytes)}</code>.</p>
+        <ul>
+          <li>The whole email, attachments included, must stay under 20 MB. For a bigger file, put it online and send a link.</li>
+          <li>Sweego accepts a <a href="https://learn.sweego.io/docs/emails/attachments">list of file types</a> (PDF, images, office documents, archives and a few more) and refuses the others.</li>
+        </ul>
+        <p class="caveat">Per Sweego's documentation, inline images go through <code>content_id</code> and <code>disposition</code>. The gem sends the content id as the mail gem makes it, without angle brackets. Neither has been checked against the live API yet.</p>
+      </div>
+    </section>
+
+    <section id="headers" aria-labelledby="headers-title">
+      <h2 id="headers-title">Custom headers</h2>
+      <div class="prose">
+
+        <p>Sweego takes up to 5 custom headers per message, for your own references (an order number, a customer id). They show in Sweego's logs and come back in webhooks. Per Sweego's documentation, the API takes them without their <code>X-</code> prefix and adds it to each name itself:</p>
+<pre><code class="language-ruby"><span class="n">client</span><span class="p">.</span><span class="nf">send_email</span><span class="p">(</span>
+  <span class="c1"># ...</span>
+  <span class="s2">"headers"</span> <span class="o">=&gt;</span> <span class="p">{</span><span class="s2">"Order-Ref"</span> <span class="o">=&gt;</span> <span class="s2">"2026-0042"</span><span class="p">}</span> <span class="c1"># arrives as X-Order-Ref</span>
+<span class="p">)</span></code></pre>
+        <p>With the mail gem, set the header with its prefix, as you would for SMTP (<code>message["X-Order-Ref"] = "2026-0042"</code>): the gem strips it, so the email doesn't end up with <code>X-X-Order-Ref</code>. Other headers of the message are not sent, except two, which go through untouched: <code>List-Unsubscribe</code> and <code>List-Unsubscribe-Post</code>.</p>
+        <ul>
+          <li>A sixth <code>X-</code> header raises <code>Sweego::InvalidMessageError</code> before anything is sent: Sweego would refuse the message with a 422.</li>
+          <li>Since every header gets the prefix, <code>Message-ID</code>, <code>In-Reply-To</code> and <code>References</code> cannot be set through the API, as far as Sweego's documentation tells. If your emails must thread as replies in the recipient's mailbox, those still need SMTP.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="errors" aria-labelledby="errors-title">
+      <h2 id="errors-title">Errors</h2>
+      <div class="prose">
+
+        <p>Every error inherits from <code>Sweego::Error</code>. Those that come from an answer of the API also carry the HTTP <code>status</code> and Sweego's <code>body</code>, which says what was wrong.</p>
+        <table class="options">
+          <thead><tr><th scope="col">Error, in <code>Sweego::</code></th><th scope="col">When, and what to do</th></tr></thead>
+          <tbody>
+            <tr><td><code>ConnectionError</code></td><td>Timeout, refused or reset connection, TLS failure. <strong>Send again later.</strong> The email may already have gone out: see <a href="#retries">Retries</a>.</td></tr>
+            <tr><td><code>ServerError</code></td><td>5xx: Sweego failed. <strong>Send again later.</strong></td></tr>
+            <tr><td><code>RateLimitError</code></td><td>429: too many requests. <strong>Send again later, more slowly.</strong></td></tr>
+            <tr><td><code>AuthenticationError</code></td><td>401: the API key is missing, wrong or revoked. <strong>Fix the key.</strong> Every send fails until then.</td></tr>
+            <tr><td><code>ForbiddenError</code></td><td>403: Sweego restricted the account. <strong>Contact Sweego.</strong> Every send fails until they lift it.</td></tr>
+            <tr><td><code>InvalidRequestError</code></td><td>400, 404, 409, 413, 422: Sweego refused the message. <strong>Read <code>body</code>, fix the message.</strong> Sending it again as it is fails again.</td></tr>
+            <tr><td><code>InvalidMessageError</code></td><td>The gem found a broken Sweego limit (a sixth <code>X-</code> header) before sending. <strong>Fix the message.</strong></td></tr>
+          </tbody>
+        </table>
+        <p>The first three include <code>Sweego::TransientError</code>: rescue that module to catch every error worth a retry, and nothing else.</p>
+      </div>
+    </section>
+
+    <section id="retries" aria-labelledby="retries-title">
+      <h2 id="retries-title">Retries</h2>
+      <div class="prose">
+
+        <p>The gem never retries on its own: whether and when to send again is your app's call. In a background job, retry the transient errors and give up on the rest. With Active Job:</p>
+<pre><code class="language-ruby"><span class="k">class</span> <span class="nc">ShippingNoticeJob</span> <span class="o">&lt;</span> <span class="no">ApplicationJob</span>
+  <span class="n">retry_on</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">TransientError</span><span class="p">,</span> <span class="ss">wait: :polynomially_longer</span><span class="p">,</span> <span class="ss">attempts: </span><span class="mi">10</span>
+  <span class="n">discard_on</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">InvalidRequestError</span><span class="p">,</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">InvalidMessageError</span> <span class="k">do</span> <span class="o">|</span><span class="n">job</span><span class="p">,</span> <span class="n">exception</span><span class="o">|</span>
+    <span class="no">Rails</span><span class="p">.</span><span class="nf">error</span><span class="p">.</span><span class="nf">report</span><span class="p">(</span><span class="n">exception</span><span class="p">,</span> <span class="ss">handled: </span><span class="kp">true</span><span class="p">)</span> <span class="c1"># a discarded email is lost: make it visible</span>
+  <span class="k">end</span>
+
+  <span class="k">def</span> <span class="nf">perform</span><span class="p">(</span><span class="n">order</span><span class="p">)</span>
+    <span class="no">Sweego</span><span class="o">::</span><span class="no">Client</span><span class="p">.</span><span class="nf">new</span><span class="p">.</span><span class="nf">send_email</span><span class="p">(</span><span class="n">order</span><span class="p">.</span><span class="nf">shipping_notice_payload</span><span class="p">)</span>
+  <span class="k">end</span>
+<span class="k">end</span></code></pre>
+        <p>Authentication and forbidden errors are left to fail loudly, since no retry fixes them. Without a job system, a small loop does the same:</p>
+<pre><code class="language-ruby"><span class="n">attempts</span> <span class="o">=</span> <span class="mi">0</span>
+<span class="k">begin</span>
+  <span class="n">attempts</span> <span class="o">+=</span> <span class="mi">1</span>
+  <span class="n">client</span><span class="p">.</span><span class="nf">send_email</span><span class="p">(</span><span class="n">payload</span><span class="p">)</span>
+<span class="k">rescue</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">TransientError</span>
+  <span class="k">raise</span> <span class="k">if</span> <span class="n">attempts</span> <span class="o">==</span> <span class="mi">3</span>
+
+  <span class="nb">sleep</span><span class="p">(</span><span class="mi">2</span><span class="o">**</span><span class="n">attempts</span><span class="p">)</span>
+  <span class="k">retry</span>
+<span class="k">end</span></code></pre>
+        <h3>A retry can send the email twice</h3>
+        <p>When a send times out, the gem cannot tell whether Sweego received it: it may have gone out before the connection dropped. Sweego takes no idempotency key on sends, so it cannot recognize the second attempt as a copy. Retrying a <code>Sweego::ConnectionError</code> therefore trades a lost email for an occasional duplicate. For a receipt or a password reset that is usually the right trade; for an email that must never arrive twice, don't retry connection errors and check Sweego's logs instead.</p>
+        <p>The timeouts are fixed: 5 seconds to connect, 30 to read Sweego's answer, 60 to write the request, which leaves room for 20 MB of attachments.</p>
+      </div>
+    </section>
+
+    <section id="dry-runs" aria-labelledby="dry-runs-title">
+      <h2 id="dry-runs-title">Dry runs</h2>
+      <div class="prose">
+
+<pre><code class="language-ruby"><span class="n">client</span><span class="p">.</span><span class="nf">send_email</span><span class="p">(</span><span class="n">payload</span><span class="p">.</span><span class="nf">merge</span><span class="p">(</span><span class="s2">"dry-run"</span> <span class="o">=&gt;</span> <span class="kp">true</span><span class="p">))</span>
+
+<span class="n">message</span><span class="p">.</span><span class="nf">sweego_options</span> <span class="o">=</span> <span class="p">{</span><span class="ss">dry_run: </span><span class="kp">true</span><span class="p">}</span> <span class="c1"># with the mail gem</span></code></pre>
+        <p>Sweego checks the message and logs it as a dry run, but doesn't deliver it to the recipient: a way to try a new email on the real API, with your real key, before your users get it. A dry run still makes a real HTTP call, so keep it out of your test suite and stub the API there instead (see <a href="#testing">Testing your app</a>).</p>
+      </div>
+    </section>
+
+    <section id="webhooks" aria-labelledby="webhooks-title">
+      <h2 id="webhooks-title">Webhooks</h2>
+      <div class="prose">
+
+        <p>A webhook is the reverse of an API call: Sweego calls your app. Each time something happens to a message (sent, delivered, bounced, opened, clicked, marked as spam), Sweego posts a small JSON document, an event, to a URL of your app. That is how your app learns that an address no longer exists, or that someone unsubscribed.</p>
+        <h3>Setting one up in Sweego</h3>
+        <ol>
+          <li>Add a route to your app that accepts <code>POST</code> requests, such as <code>https://example.com/sweego/events</code>.</li>
+          <li>In the Sweego app, open the webhooks of your settings, click "Add new webhook", give it your URL and pick the events you want.</li>
+          <li>Attach it to your sending domains (none means all of them), then enable it.</li>
+          <li>Copy the webhook's secret: a base64 string that Sweego uses to sign each request. See <a href="https://learn.sweego.io/docs/webhooks/setup">Webhooks setup</a>.</li>
+        </ol>
+        <h3>Verifying a request</h3>
+        <p>Anyone can post to your URL. Before trusting a request, check that Sweego signed it with your secret. Pass the three <code>webhook-*</code> headers and the body exactly as received, before any JSON parsing:</p>
+<pre><code class="language-ruby"><span class="n">event</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="p">.</span><span class="nf">verify!</span><span class="p">(</span>
+  <span class="ss">id: </span><span class="n">request</span><span class="p">.</span><span class="nf">headers</span><span class="p">[</span><span class="s2">"webhook-id"</span><span class="p">],</span>
+  <span class="ss">timestamp: </span><span class="n">request</span><span class="p">.</span><span class="nf">headers</span><span class="p">[</span><span class="s2">"webhook-timestamp"</span><span class="p">],</span>
+  <span class="ss">signature: </span><span class="n">request</span><span class="p">.</span><span class="nf">headers</span><span class="p">[</span><span class="s2">"webhook-signature"</span><span class="p">],</span>
+  <span class="ss">body: </span><span class="n">request</span><span class="p">.</span><span class="nf">raw_post</span><span class="p">,</span>
+  <span class="ss">secrets: </span><span class="p">[</span><span class="no">ENV</span><span class="p">.</span><span class="nf">fetch</span><span class="p">(</span><span class="s2">"SWEEGO_WEBHOOK_SECRET"</span><span class="p">)]</span>
+<span class="p">)</span></code></pre>
+        <ul>
+          <li>A wrong signature, or a timestamp more than five minutes from your clock, raises <code>Sweego::Webhook::InvalidSignatureError</code>: answer 401. The time window stops an old request, captured and posted again, from passing.</li>
+          <li>Each Sweego webhook has its own secret. If several post to the same URL (one per domain, say), pass all their secrets: a request signed with any of them passes.</li>
+          <li>An empty or malformed secret raises <code>ArgumentError</code>: a configuration mistake shows at once instead of letting every request through.</li>
+        </ul>
+        <p>The same in a bare Rack app, where headers live in the env:</p>
+<pre><code class="language-ruby"><span class="c1"># config.ru</span>
+<span class="nb">require</span> <span class="s2">"sweego"</span>
+
+<span class="n">run</span> <span class="nb">lambda</span> <span class="k">do</span> <span class="o">|</span><span class="n">env</span><span class="o">|</span>
+  <span class="n">request</span> <span class="o">=</span> <span class="no">Rack</span><span class="o">::</span><span class="no">Request</span><span class="p">.</span><span class="nf">new</span><span class="p">(</span><span class="n">env</span><span class="p">)</span>
+  <span class="n">event</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="p">.</span><span class="nf">verify!</span><span class="p">(</span>
+    <span class="ss">id: </span><span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_ID"</span><span class="p">],</span>
+    <span class="ss">timestamp: </span><span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_TIMESTAMP"</span><span class="p">],</span>
+    <span class="ss">signature: </span><span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_SIGNATURE"</span><span class="p">],</span>
+    <span class="ss">body: </span><span class="n">request</span><span class="p">.</span><span class="nf">body</span><span class="p">.</span><span class="nf">read</span><span class="p">,</span>
+    <span class="ss">secrets: </span><span class="p">[</span><span class="no">ENV</span><span class="p">.</span><span class="nf">fetch</span><span class="p">(</span><span class="s2">"SWEEGO_WEBHOOK_SECRET"</span><span class="p">)]</span>
+  <span class="p">)</span>
+  <span class="no">EventInbox</span><span class="p">.</span><span class="nf">push</span><span class="p">(</span><span class="n">event</span><span class="p">)</span> <span class="c1"># your code: store it, handle it later</span>
+  <span class="p">[</span><span class="mi">200</span><span class="p">,</span> <span class="p">{},</span> <span class="p">[]]</span>
+<span class="k">rescue</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="o">::</span><span class="no">InvalidSignatureError</span>
+  <span class="p">[</span><span class="mi">401</span><span class="p">,</span> <span class="p">{},</span> <span class="p">[]]</span>
+<span class="k">end</span></code></pre>
+        <h3>Reading the event</h3>
+        <table class="options">
+          <thead><tr><th scope="col">Method</th><th scope="col">What it holds</th></tr></thead>
+          <tbody>
+            <tr><td><code>type</code></td><td>Sweego's <code>event_type</code>: <code>"delivered"</code>, <code>"hard_bounce"</code>, <code>"email_opened"</code>...</td></tr>
+            <tr><td><code>swg_uid</code></td><td>The message the event is about, as <code>swg_uids</code> named it when you sent it.</td></tr>
+            <tr><td><code>idempotency_key</code></td><td>The same on every redelivery of this event: the key to deduplicate on.</td></tr>
+            <tr><td><code>recipient</code></td><td>The address the message went to.</td></tr>
+            <tr><td><code>occurred_at</code></td><td>Sweego's <code>timestamp</code>, as a <code>Time</code>.</td></tr>
+            <tr><td><code>event["field"]</code></td><td>Any other field of the payload, such as <code>event["campaign_id"]</code> or <code>event["headers"]</code>.</td></tr>
+          </tbody>
+        </table>
+        <table class="options">
+          <thead><tr><th scope="col">Predicate</th><th scope="col">Sweego event</th></tr></thead>
+          <tbody>
+            <tr><td><code>sent?</code></td><td><code>email_sent</code></td></tr>
+            <tr><td><code>delivered?</code></td><td><code>delivered</code></td></tr>
+            <tr><td><code>soft_bounce?</code></td><td><code>soft_bounce</code>: a temporary failure, such as a full mailbox</td></tr>
+            <tr><td><code>hard_bounce?</code></td><td><code>hard_bounce</code>: the address doesn't exist; stop writing to it</td></tr>
+            <tr><td><code>complaint?</code></td><td><code>complaint</code>: the recipient marked it as spam</td></tr>
+            <tr><td><code>unsubscribed?</code></td><td><code>list_unsub</code> or <code>email_clicked_unsub</code></td></tr>
+            <tr><td><code>opened?</code></td><td><code>email_opened</code></td></tr>
+            <tr><td><code>clicked?</code></td><td><code>email_clicked</code></td></tr>
+            <tr><td><code>inbound?</code></td><td><code>email_inbound</code>: an email someone sent to you</td></tr>
+          </tbody>
+        </table>
+        <h3>The same event can arrive twice</h3>
+        <p>Sweego delivers each event at least once. If your app answers with an error, or takes more than 10 seconds, Sweego sends it again every 15 minutes, up to 20 times, about 5 hours in all, even when your app did handle it. So:</p>
+        <ol>
+          <li>Answer 2xx fast: store the event, handle it in a background job.</li>
+          <li>Skip an event whose <code>idempotency_key</code> you already handled. Not the <code>webhook-id</code> header, which changes on each attempt, nor <code>swg_uid</code>, which every event of the message shares.</li>
+          <li>Store the keys with a unique index, so two copies arriving at the same moment can't both get through, and keep them a few days.</li>
+        </ol>
+<pre><code class="language-ruby"><span class="c1"># With Active Record and a unique index on sweego_events.idempotency_key</span>
+<span class="k">def</span> <span class="nf">receive</span><span class="p">(</span><span class="n">event</span><span class="p">)</span>
+  <span class="no">SweegoEvent</span><span class="p">.</span><span class="nf">create!</span><span class="p">(</span><span class="ss">idempotency_key: </span><span class="n">event</span><span class="p">.</span><span class="nf">idempotency_key</span><span class="p">,</span> <span class="ss">kind: </span><span class="n">event</span><span class="p">.</span><span class="nf">type</span><span class="p">,</span> <span class="ss">swg_uid: </span><span class="n">event</span><span class="p">.</span><span class="nf">swg_uid</span><span class="p">)</span>
+  <span class="no">HandleSweegoEventJob</span><span class="p">.</span><span class="nf">perform_later</span><span class="p">(</span><span class="n">event</span><span class="p">.</span><span class="nf">payload</span><span class="p">)</span>
+<span class="k">rescue</span> <span class="no">ActiveRecord</span><span class="o">::</span><span class="no">RecordNotUnique</span>
+  <span class="c1"># already received: Sweego sent it again</span>
+<span class="k">end</span></code></pre>
+        <p>Opens and clicks reach you up to 10 minutes after they happen, and Sweego sends one event per open: expect several for the same message.</p>
+      </div>
+    </section>
+
+    <section id="testing" aria-labelledby="testing-title">
+      <h2 id="testing-title">Testing your app</h2>
+      <div class="prose">
+
+        <p>Never call the live API from tests. Stub it with <a href="https://github.com/bblimke/webmock">WebMock</a>, which also lets you check what your app sent:</p>
+<pre><code class="language-ruby"><span class="nb">require</span> <span class="s2">"minitest/autorun"</span>
+<span class="nb">require</span> <span class="s2">"webmock/minitest"</span>
+<span class="nb">require</span> <span class="s2">"sweego"</span>
+
+<span class="k">class</span> <span class="nc">ShippingNoticeTest</span> <span class="o">&lt;</span> <span class="no">Minitest</span><span class="o">::</span><span class="no">Test</span>
+  <span class="k">def</span> <span class="nf">test_sends_the_notice_to_the_customer</span>
+    <span class="n">stub_request</span><span class="p">(</span><span class="ss">:post</span><span class="p">,</span> <span class="s2">"https://api.sweego.io/send"</span><span class="p">).</span><span class="nf">to_return</span><span class="p">(</span>
+      <span class="ss">body: </span><span class="s1">'{"transaction_id":"t-1","swg_uids":{"alice@example.com":"02-1"}}'</span><span class="p">,</span>
+      <span class="ss">headers: </span><span class="p">{</span><span class="s2">"Content-Type"</span> <span class="o">=&gt;</span> <span class="s2">"application/json"</span><span class="p">}</span>
+    <span class="p">)</span>
+
+    <span class="no">Sweego</span><span class="o">::</span><span class="no">Client</span><span class="p">.</span><span class="nf">new</span><span class="p">(</span><span class="ss">api_key: </span><span class="s2">"test"</span><span class="p">).</span><span class="nf">send_email</span><span class="p">(</span>
+      <span class="s2">"from"</span> <span class="o">=&gt;</span> <span class="p">{</span><span class="ss">email: </span><span class="s2">"shop@example.com"</span><span class="p">},</span>
+      <span class="s2">"recipients"</span> <span class="o">=&gt;</span> <span class="p">[{</span><span class="ss">email: </span><span class="s2">"alice@example.com"</span><span class="p">}],</span>
+      <span class="s2">"subject"</span> <span class="o">=&gt;</span> <span class="s2">"Your order shipped"</span><span class="p">,</span>
+      <span class="s2">"message-txt"</span> <span class="o">=&gt;</span> <span class="s2">"It is on its way."</span>
+    <span class="p">)</span>
+
+    <span class="n">assert_requested</span><span class="p">(</span><span class="ss">:post</span><span class="p">,</span> <span class="s2">"https://api.sweego.io/send"</span><span class="p">)</span> <span class="k">do</span> <span class="o">|</span><span class="n">request</span><span class="o">|</span>
+      <span class="no">JSON</span><span class="p">.</span><span class="nf">parse</span><span class="p">(</span><span class="n">request</span><span class="p">.</span><span class="nf">body</span><span class="p">)[</span><span class="s2">"subject"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"Your order shipped"</span>
+    <span class="k">end</span>
+  <span class="k">end</span>
+<span class="k">end</span></code></pre>
+        <p>To test what your app does when Sweego fails, return the status you want: <code>to_return(status: 422, body: '{"detail":"..."}')</code> raises <code>Sweego::InvalidRequestError</code>, and <code>to_timeout</code> raises <code>Sweego::ConnectionError</code>.</p>
+        <p>With the mail gem, tests usually swap the delivery method for the mail gem's own: <code>Mail.defaults { delivery_method :test }</code>, then read <code>Mail::TestMailer.deliveries</code>. Keep one WebMock test with <code>Sweego::Mail::DeliveryMethod</code> to cover the real path.</p>
+        <p>To test your webhook endpoint, sign a body yourself with a test secret, the way Sweego does:</p>
+<pre><code class="language-ruby"><span class="n">secret</span> <span class="o">=</span> <span class="no">Base64</span><span class="p">.</span><span class="nf">strict_encode64</span><span class="p">(</span><span class="s2">"test secret"</span><span class="p">)</span>
+<span class="n">body</span> <span class="o">=</span> <span class="no">JSON</span><span class="p">.</span><span class="nf">generate</span><span class="p">(</span><span class="ss">event_type: </span><span class="s2">"hard_bounce"</span><span class="p">,</span> <span class="ss">swg_uid: </span><span class="s2">"02-1"</span><span class="p">,</span> <span class="ss">idempotency_key: </span><span class="s2">"k-1"</span><span class="p">,</span> <span class="ss">recipient: </span><span class="s2">"alice@example.com"</span><span class="p">)</span>
+<span class="nb">id</span> <span class="o">=</span> <span class="s2">"msg_1"</span>
+<span class="n">timestamp</span> <span class="o">=</span> <span class="no">Time</span><span class="p">.</span><span class="nf">now</span><span class="p">.</span><span class="nf">to_i</span><span class="p">.</span><span class="nf">to_s</span>
+<span class="n">signature</span> <span class="o">=</span> <span class="no">Base64</span><span class="p">.</span><span class="nf">strict_encode64</span><span class="p">(</span><span class="no">OpenSSL</span><span class="o">::</span><span class="no">HMAC</span><span class="p">.</span><span class="nf">digest</span><span class="p">(</span><span class="s2">"SHA256"</span><span class="p">,</span> <span class="no">Base64</span><span class="p">.</span><span class="nf">decode64</span><span class="p">(</span><span class="n">secret</span><span class="p">),</span> <span class="s2">"</span><span class="si">#{</span><span class="nb">id</span><span class="si">}</span><span class="s2">.</span><span class="si">#{</span><span class="n">timestamp</span><span class="si">}</span><span class="s2">.</span><span class="si">#{</span><span class="n">body</span><span class="si">}</span><span class="s2">"</span><span class="p">))</span>
+
+<span class="c1"># Post body with the webhook-id, webhook-timestamp and webhook-signature headers,</span>
+<span class="c1"># and configure the endpoint with the same secret.</span></code></pre>
+      </div>
+    </section>
+
+    <section id="limits" aria-labelledby="limits-title">
+      <h2 id="limits-title">What is not verified yet</h2>
+      <div class="prose">
+
+        <p>The gem follows <a href="https://learn.sweego.io">Sweego's documentation</a>, and its tests check it against that documentation, not against the live API. These points come from the documentation alone:</p>
+        <ul>
+          <li>The keys of <code>swg_uids</code> in the answer to an email send: the documentation shows this answer for SMS only.</li>
+          <li>That the API adds <code>X-</code> to each custom header, so names are sent without it.</li>
+          <li>The format of an inline image's <code>content_id</code>, and whether <code>/send</code> takes <code>disposition</code> and <code>expires</code>, which the documentation lists for bulk sends.</li>
+        </ul>
+        <p>If you find one of them wrong, or anything else, please <a href="https://github.com/levups/sweego-ruby/issues">open an issue</a>: it helps everyone who uses the gem.</p>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="family">
+    <p>Open-source gems by <a href="https://github.com/levups">Level UP Solutions</a></p>
+    <nav aria-label="Level UP Solutions gems">
+      <ul>
+        <li><a href="https://levups.github.io/super-slim/">SuperSlim</a></li>
+        <li><a href="https://levups.github.io/agentry/">Agentry</a></li>
+        <li><a href="https://levups.github.io/gamba/">Gamba</a></li>
+        <li><a href="https://levups.github.io/crumbly/">Crumbly</a></li>
+        <li><a href="https://levups.github.io/maptain/">Maptain</a></li>
+        <li><a href="https://levups.github.io/sweego-ruby/" aria-current="page">Sweego</a></li>
+        <li><a href="https://levups.github.io/sweego-rails/">Sweego Rails</a></li>
+      </ul>
+    </nav>
+    <p><a href="https://github.com/levups/sweego-ruby">Source on GitHub</a></p>
+  </footer>
+</div>
+<script>
+  for (const button of document.querySelectorAll(".agent .copy")) {
+    button.addEventListener("click", async () => {
+      const prompt = document.getElementById(button.dataset.copies).textContent;
+      await navigator.clipboard.writeText(prompt);
+      button.textContent = "Copied";
+      setTimeout(() => { button.textContent = "Copy the prompt"; }, 2000);
+    });
+  }
+</script>
+</body>
+</html>

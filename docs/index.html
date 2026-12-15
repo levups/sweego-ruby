@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sweego: the Sweego email API from Ruby</title>
+<meta name="description" content="An unofficial Ruby client for the Sweego transactional email API: send single and bulk emails, deliver Mail::Message objects, handle errors and retries, and verify Sweego's webhooks.">
+<link rel="canonical" href="https://levups.github.io/sweego-ruby/">
+<meta property="og:title" content="Sweego: the Sweego email API from Ruby">
+<meta property="og:description" content="Send email through the Sweego API from plain Ruby or the mail gem, and verify the webhooks Sweego sends back. Unofficial, by Level UP Solutions.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://levups.github.io/sweego-ruby/">
+<meta property="og:site_name" content="Level UP Solutions">
+<meta property="og:image" content="https://levups.github.io/sweego-ruby/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Sweego, unofficial Ruby gem: email through the Sweego API from Ruby, with verified webhooks.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Sweego (Ruby gem)","description":"An unofficial Ruby client for the Sweego transactional email API: sends email, plugs into the mail gem and verifies webhooks","url":"https://levups.github.io/sweego-ruby/","codeRepository":"https://github.com/levups/sweego-ruby","programmingLanguage":"Ruby","runtimePlatform":"Ruby 3.3 or later","license":"https://spdx.org/licenses/MIT.html","author":{"@type":"Organization","name":"Level UP Solutions","url":"https://levups.com"}}</script>
+<meta name="theme-color" content="#b0246a">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&amp;family=Inter+Tight:wght@400;600&amp;family=Fira+Code&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="home">
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="page">
+  <nav class="site-nav" aria-label="Site">
+    <a class="brand" href="./" aria-current="page">Sweego</a>
+    <a href="guide.html">Guide</a>
+    <a href="https://github.com/levups/sweego-ruby">GitHub</a>
+  </nav>
+
+  <main id="content">
+    <header class="hero">
+      <h1 class="wordmark">Sweego</h1>
+      <p class="byline"><span>Email through the Sweego API, from Ruby.</span><span class="byline-sub">An unofficial client for Sweego, a French service that sends transactional email: receipts, password resets, shipping notices.</span></p>
+      <div>
+        <p class="summary">Hand it a message, from a plain Ruby hash or the mail gem, and it posts it to Sweego's API. It tells you which errors are worth a retry, and checks that the webhooks Sweego sends back really come from Sweego.</p>
+        <code class="install">gem "sweego"</code>
+        <p class="links"><a href="guide.html">Get started</a><a href="#agent">Install with a coding agent</a><a href="https://levups.github.io/sweego-rails/">On Rails? Sweego Rails</a></p>
+      </div>
+    </header>
+
+    <section class="agent" id="agent" aria-labelledby="agent-title">
+      <h2 id="agent-title">Install with a coding agent</h2>
+      <p>Using Claude Code, Cursor, Codex or another coding agent? Paste this prompt in your project. It points the agent at this documentation, written out for it in one file, and asks for the safe defaults.</p>
+<pre><code class="language-plaintext" id="agent-prompt">Add the sweego gem to this project to send email through the Sweego API.
+
+Read https://levups.github.io/sweego-ruby/llms-full.txt first. If this is a Rails app, use sweego-rails instead and read https://levups.github.io/sweego-rails/llms-full.txt.
+
+- Add gem "sweego" to the Gemfile and run bundle install.
+- Read the API key from SWEEGO_API_KEY or the app's encrypted secrets. Never write it in the code.
+- Send with Sweego::Client, or with Sweego::Mail::DeliveryMethod if the app builds Mail::Message objects.
+- Retry Sweego::TransientError only. A send that timed out may have gone out: say where a retry could send an email twice.
+- If the app receives Sweego webhooks, verify them with Sweego::Webhook.verify! on the raw request body and skip an event whose idempotency_key was already handled.
+- In tests, stub https://api.sweego.io with WebMock. Never call the live API.
+
+Then show me the diff and list what I must set up in the Sweego dashboard myself.</code></pre>
+      <button class="copy" type="button" data-copies="agent-prompt">Copy the prompt</button>
+      <p class="agent-links"><a href="llms.txt">llms.txt</a>: an index of this site for agents. <a href="llms-full.txt">llms-full.txt</a>: the README and the guide in one Markdown file.</p>
+    </section>
+
+    <section aria-labelledby="start-title">
+      <h2 id="start-title">A first email</h2>
+      <div class="prose">
+        <p>You need a Sweego account with a verified sending domain, and an API key: a long secret string that tells Sweego the request comes from you. The <a href="guide.html#before">guide</a> shows where to find both. Then, with Ruby 3.3 or later:</p>
+<pre><code class="language-ruby"><span class="nb">require</span> <span class="s2">"sweego"</span>
+
+<span class="n">client</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Client</span><span class="p">.</span><span class="nf">new</span> <span class="c1"># reads the key from SWEEGO_API_KEY</span>
+
+<span class="n">delivery</span> <span class="o">=</span> <span class="n">client</span><span class="p">.</span><span class="nf">send_email</span><span class="p">(</span>
+  <span class="s2">"from"</span> <span class="o">=&gt;</span> <span class="p">{</span><span class="ss">email: </span><span class="s2">"shop@example.com"</span><span class="p">,</span> <span class="ss">name: </span><span class="s2">"Example Shop"</span><span class="p">},</span>
+  <span class="s2">"recipients"</span> <span class="o">=&gt;</span> <span class="p">[{</span><span class="ss">email: </span><span class="s2">"alice@example.com"</span><span class="p">}],</span>
+  <span class="s2">"subject"</span> <span class="o">=&gt;</span> <span class="s2">"Your order shipped"</span><span class="p">,</span>
+  <span class="s2">"message-txt"</span> <span class="o">=&gt;</span> <span class="s2">"It is on its way."</span>
+<span class="p">)</span>
+<span class="n">delivery</span><span class="p">.</span><span class="nf">transaction_id</span> <span class="c1"># how Sweego's logs and webhooks name this send</span></code></pre>
+        <p>The fields are <a href="https://learn.sweego.io/docs/sending/how_to_send_email_by_api">Sweego's own</a>, written as Sweego documents them. The gem adds the two that never change, and gives you back what Sweego answered.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="features-title">
+      <h2 id="features-title">What it covers</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>A plain client</h3>
+          <p><code>Sweego::Client</code> posts to Sweego and turns its answer into a small value object. It has no dependency beyond Ruby's own HTTP library, <code>json</code> and <code>base64</code>.</p>
+          <p><a href="guide.html#sending">Sending an email</a></p>
+        </div>
+        <div class="card">
+          <h3>Bulk sends</h3>
+          <p><code>send_bulk_email</code> sends one message to 2 to 200 people in a single call, each with their own variables, none of them seeing the others' addresses.</p>
+          <p><a href="guide.html#bulk">Bulk sends</a></p>
+        </div>
+        <div class="card">
+          <h3>A delivery method for the mail gem</h3>
+          <p>Build a <code>Mail::Message</code> as usual: its addresses, parts, attachments and inline images become Sweego's fields, and <code>message.deliver</code> sends it through the API.</p>
+          <p><a href="guide.html#mail">With the mail gem</a></p>
+        </div>
+        <div class="card">
+          <h3>Sweego's options</h3>
+          <p>Campaign tags, templates and their variables, open tracking, expiry dates, dry runs: set them on the message with <code>sweego_options</code>.</p>
+          <p><a href="guide.html#options">Every option</a></p>
+        </div>
+        <div class="card">
+          <h3>Errors you can act on</h3>
+          <p>One error class per situation, and one module, <code>Sweego::TransientError</code>, for the ones worth sending again. The guide says what to do with each.</p>
+          <p><a href="guide.html#errors">Errors</a> and <a href="guide.html#retries">retries</a></p>
+        </div>
+        <div class="card">
+          <h3>Webhooks</h3>
+          <p><code>Sweego::Webhook.verify!</code> checks the signature and age of each notification Sweego posts to your app, then hands you the event: delivered, bounced, opened, clicked.</p>
+          <p><a href="guide.html#webhooks">Webhooks</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="rails-title">
+      <h2 id="rails-title">On Rails</h2>
+      <div class="prose">
+        <p>Use <a href="https://levups.github.io/sweego-rails/">Sweego Rails</a>. It builds on this gem: Action Mailer sends through Sweego with <code>delivery_method = :sweego</code>, your mailers stay as they are, and a controller concern verifies Sweego's webhooks before your action sees them.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="origin-title">
+      <h2 id="origin-title">Where it comes from</h2>
+      <div class="prose">
+        <p>We wrote it for a production e-commerce app on Rails that sent its order, shipping and account emails through Sweego's SMTP relay, and moved them to Sweego's API. Over SMTP, the app learned little beyond "accepted". The API answers each send with an id per message, which the webhooks quote back, and rejects a bad message with an HTTP status the app can act on.</p>
+        <p>Every field, header and format in the gem comes from Sweego's documentation, and the tests check them against it. They have not yet been checked against the live API, so a few points are marked "per Sweego's documentation" in the guide: if one turns out wrong, please <a href="https://github.com/levups/sweego-ruby/issues">open an issue</a>.</p>
+        <p>This is not an official Sweego library. Level UP Solutions writes and maintains it, and Sweego has not reviewed it. For anything about your account, ask <a href="https://www.sweego.io">Sweego</a>; for the gem, ask us.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="family">
+    <p>Open-source gems by <a href="https://github.com/levups">Level UP Solutions</a></p>
+    <nav aria-label="Level UP Solutions gems">
+      <ul>
+        <li><a href="https://levups.github.io/super-slim/">SuperSlim</a></li>
+        <li><a href="https://levups.github.io/agentry/">Agentry</a></li>
+        <li><a href="https://levups.github.io/gamba/">Gamba</a></li>
+        <li><a href="https://levups.github.io/crumbly/">Crumbly</a></li>
+        <li><a href="https://levups.github.io/maptain/">Maptain</a></li>
+        <li><a href="https://levups.github.io/sweego-ruby/" aria-current="page">Sweego</a></li>
+        <li><a href="https://levups.github.io/sweego-rails/">Sweego Rails</a></li>
+      </ul>
+    </nav>
+    <p><a href="https://github.com/levups/sweego-ruby">Source on GitHub</a></p>
+  </footer>
+</div>
+<script>
+  for (const button of document.querySelectorAll(".agent .copy")) {
+    button.addEventListener("click", async () => {
+      const prompt = document.getElementById(button.dataset.copies).textContent;
+      await navigator.clipboard.writeText(prompt);
+      button.textContent = "Copied";
+      setTimeout(() => { button.textContent = "Copy the prompt"; }, 2000);
+    });
+  }
+</script>
+</body>
+</html>

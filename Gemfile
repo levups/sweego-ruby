@@ -13,3 +13,8 @@ group :development, :test do
   gem "standard", require: false
   gem "webmock"
 end
+
+group :development do
+  gem "rouge", "5.1.0" # pinned: docs:highlight:check compares its output with the committed pages
+  gem "nokogiri", "1.19.7" # pinned: docs:llms:check compares its output with the committed files
+end

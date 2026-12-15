@@ -1,13 +1,38 @@
 # Sweego
 
 Sends email through the [Sweego](https://www.sweego.io) API from Ruby: plain payloads, `Mail::Message` objects,
-and the signed webhooks Sweego sends back. In a Rails app, use [sweego-rails](https://github.com/levups/sweego-rails).
+and the signed webhooks Sweego sends back. In a Rails app, use [sweego-rails](https://levups.github.io/sweego-rails/).
 
 ```ruby
 gem "sweego"
 ```
 
 Not an official Sweego library: it is written and maintained by Level UP Solutions.
+
+The guide, from finding your API key to verifying webhooks, is on the website:
+<https://levups.github.io/sweego-ruby/>.
+
+## Install with a coding agent
+
+Paste this prompt in Claude Code, Cursor, Codex or another coding agent, from your project:
+
+```text
+Add the sweego gem to this project to send email through the Sweego API.
+
+Read https://levups.github.io/sweego-ruby/llms-full.txt first. If this is a Rails app, use sweego-rails instead and read https://levups.github.io/sweego-rails/llms-full.txt.
+
+- Add gem "sweego" to the Gemfile and run bundle install.
+- Read the API key from SWEEGO_API_KEY or the app's encrypted secrets. Never write it in the code.
+- Send with Sweego::Client, or with Sweego::Mail::DeliveryMethod if the app builds Mail::Message objects.
+- Retry Sweego::TransientError only. A send that timed out may have gone out: say where a retry could send an email twice.
+- If the app receives Sweego webhooks, verify them with Sweego::Webhook.verify! on the raw request body and skip an event whose idempotency_key was already handled.
+- In tests, stub https://api.sweego.io with WebMock. Never call the live API.
+
+Then show me the diff and list what I must set up in the Sweego dashboard myself.
+```
+
+Coding agents can start from <https://levups.github.io/sweego-ruby/llms.txt>, or read this README and the website's
+pages as one Markdown file: <https://levups.github.io/sweego-ruby/llms-full.txt>.
 
 ## Sending
 
@@ -48,15 +73,16 @@ content id) become Sweego's fields. `sweego_options` takes:
 | --- | --- |
 | `campaign_id`, `campaign_tags`, `campaign_type` | `campaign-id`, `campaign-tags` (5 at most), `campaign-type` |
 | `template_id`, `variables` | `template-id`, `variables`: the template replaces the message's bodies |
-| `list_unsubscribe` | `list-unsub` (`{method: "one-click", value: "https://..."}`) |
+| `list_unsubscribe` | `list-unsub` (`{method: "one-click", value: "https://..."}`): replaces Sweego's own unsubscribe handling |
 | `track_opens` | `tracking_open` |
-| `expires` | `expires` (`"1 day"` or ISO 8601) |
+| `expires` | `expires` (`"1 day"` or `"2026-08-20 16:31:00"`) |
 | `dry_run` | `dry-run`: Sweego checks the message without sending it |
 
-Sweego accepts 5 custom headers and adds `X-` to each name itself: a message's `X-` headers are sent without
-their prefix, and a sixth one raises `Sweego::InvalidMessageError` before anything is sent. `List-Unsubscribe`
-and `List-Unsubscribe-Post` go through as they are. Since every header gets the prefix, `Message-ID`, `In-Reply-To` and
-`References` cannot be set through the API as far as Sweego's documentation tells: threading replies needs SMTP.
+Per Sweego's documentation, it accepts 5 custom headers and adds `X-` to each name itself: a message's `X-`
+headers are sent without their prefix, and a sixth one raises `Sweego::InvalidMessageError` before anything is
+sent. `List-Unsubscribe` and `List-Unsubscribe-Post` go through as they are. Since every header gets the prefix,
+`Message-ID`, `In-Reply-To` and `References` cannot be set through the API as far as Sweego's documentation
+tells: threading replies needs SMTP.
 
 ## Errors
 

@@ -1,0 +1,16 @@
+# Sweego
+
+> Sends email through the Sweego API, from plain Ruby or the mail gem
+
+Install with `gem "sweego"` in the Gemfile.
+
+## Docs
+
+- [Everything in one file](https://levups.github.io/sweego-ruby/llms-full.txt): the README, then every page below but the home page, in Markdown
+- [Sweego: the Sweego email API from Ruby](https://levups.github.io/sweego-ruby/): An unofficial Ruby client for the Sweego transactional email API: send single and bulk emails, deliver Mail::Message objects, handle errors and retries, and verify Sweego's webhooks.
+- [Sweego Guide](https://levups.github.io/sweego-ruby/guide.html): Install the sweego gem, find your Sweego API key, send single and bulk emails, use templates and the mail gem, set Sweego's options and headers, handle errors and retries, verify webhooks, and test your app.
+
+## Optional
+
+- [Changelog](https://github.com/levups/sweego-ruby/blob/main/CHANGELOG.md): what changed in each version
+- [Source code](https://github.com/levups/sweego-ruby)
