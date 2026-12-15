@@ -5,7 +5,7 @@ every day: small, focused pull requests get reviewed fastest.
 
 ## Before you start
 
-- **Bugs**: open an issue with the smallest code that reproduces it, the request Sweego sent (with `dry-run` if
+- **Bugs**: open an issue with the smallest code that reproduces it, the payload the gem sent (with `dry-run` if
   you can) and Sweego's answer, API key removed.
 - **Features**: open an issue first, so we can agree on the scope before you write the code. A feature that changes
   what existing code sends stays off by default.
