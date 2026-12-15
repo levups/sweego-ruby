@@ -204,4 +204,25 @@ class MessageConverterTest < Minitest::Test
 
     assert_raises(Sweego::InvalidMessageError) { convert(message) }
   end
+
+  def test_header_names_are_case_insensitive
+    message = build_message { body "Hi" }
+    message.header["X-Campaign-Id"] = "a"
+    message.header["x-campaign-id"] = "b"
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+
+    message = build_message { body "Hi" }
+    message.header["list-unsubscribe"] = "<mailto:unsubscribe@example.com>"
+    message.sweego_options = {list_unsubscribe: {method: "one-click", value: "<https://example.com/u>"}}
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_expires_is_a_string_sweego_reads
+    message = build_message { body "Hi" }
+
+    assert_raises(ArgumentError) { message.sweego_options = {expires: Time.now} }
+    assert_raises(ArgumentError) { message.sweego_options = {"expires" => 86_400} }
+    message.sweego_options = {expires: "1 day"}
+    assert_equal "1 day", convert(message)["expires"]
+  end
 end

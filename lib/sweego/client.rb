@@ -96,7 +96,7 @@ module Sweego
       when 401 then AuthenticationError
       when 403 then ForbiddenError
       when 429 then RateLimitError
-      when 500.. then ServerError
+      when 408, 500.. then ServerError
       else InvalidRequestError
       end
     end

@@ -39,6 +39,7 @@ module Sweego
     include TransientError
   end
 
+  # 5xx, and 408: Sweego gave up waiting for the request.
   class ServerError < ApiError
     include TransientError
   end
