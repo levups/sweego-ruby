@@ -1,0 +1,34 @@
+# Contributing
+
+Thank you for helping. sweego is maintained by Level UP Solutions, two developers who use it in production
+every day: small, focused pull requests get reviewed fastest.
+
+## Before you start
+
+- **Bugs**: open an issue with the smallest code that reproduces it, the request Sweego sent (with `dry-run` if
+  you can) and Sweego's answer, API key removed.
+- **Features**: open an issue first, so we can agree on the scope before you write the code. A feature that changes
+  what existing code sends stays off by default.
+- **Security issues** never go in a public issue: see [SECURITY.md](SECURITY.md).
+
+## Supported Rubies
+
+Every CRuby version the Ruby core team still maintains, down to the gem's floor (`required_ruby_version`), runs
+in CI and must pass. A version leaves CI and the floor in the release after its end of life. Other Rubies
+(JRuby, TruffleRuby, `ruby-head`) are not tested.
+
+## Pull requests
+
+- The repository's README says how to run its tests, its corpus and its benchmarks. CI runs the same.
+- A bug fix comes with a test that fails without it; a new behaviour with tests of its own.
+- A performance change states its numbers (before, after, Ruby version, with and without YJIT) and proves the
+  output did not change.
+- Code follows [STYLE.md](STYLE.md) and the RuboCop config (`bundle exec rubocop`).
+- One change per pull request, titled for users: the changelog is written from it when releasing. Leave
+  `CHANGELOG.md` alone: pull requests editing it conflict with each other.
+
+Using an AI assistant is fine, as long as you have read and understood every line you submit and answer the review
+yourself. Say so in the description.
+
+By contributing, you agree that your work is released under the repository's license, and to follow our
+[code of conduct](CODE_OF_CONDUCT.md).

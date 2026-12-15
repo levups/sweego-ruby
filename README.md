@@ -1,0 +1,97 @@
+# Sweego
+
+Sends email through the [Sweego](https://www.sweego.io) API from Ruby: plain payloads, `Mail::Message` objects,
+and the signed webhooks Sweego sends back. In a Rails app, use [sweego-rails](https://github.com/levups/sweego-rails).
+
+```ruby
+gem "sweego"
+```
+
+Not an official Sweego library: it is written and maintained by Level UP Solutions.
+
+## Sending
+
+```ruby
+client = Sweego::Client.new(api_key: "...") # or SWEEGO_API_KEY in the environment
+
+delivery = client.send_email(
+  "from" => {email: "shop@example.com", name: "Example Shop"},
+  "recipients" => [{email: "alice@example.com"}],
+  "subject" => "Your order shipped",
+  "message-txt" => "It is on its way.",
+)
+delivery.transaction_id # the call, as Sweego's logs and webhooks show it
+delivery.swg_uids       # one id per message
+```
+
+The payload takes [Sweego's fields](https://learn.sweego.io/docs/sending/how_to_send_email_by_api) as they are;
+`channel` and `provider` are filled in. `send_bulk_email` posts to `/send/bulk/email` (2 to 200 recipients, each
+with their own `variables`).
+
+## With the mail gem
+
+```ruby
+require "sweego/mail"
+
+Mail.defaults { delivery_method Sweego::Mail::DeliveryMethod, api_key: "..." }
+
+message = Mail.new(from: "shop@example.com", to: "alice@example.com", subject: "Hello", body: "Hi Alice")
+message.sweego_options = {campaign_tags: ["welcome"], campaign_type: "transac"}
+message.deliver
+message.sweego_delivery.transaction_id
+```
+
+From, To, Cc, Bcc, Reply-To, the subject, the text and HTML parts and the attachments (inline ones with their
+content id) become Sweego's fields. `sweego_options` takes:
+
+| Option | Sweego field |
+| --- | --- |
+| `campaign_id`, `campaign_tags`, `campaign_type` | `campaign-id`, `campaign-tags` (5 at most), `campaign-type` |
+| `template_id`, `variables` | `template-id`, `variables`: the template replaces the message's bodies |
+| `list_unsubscribe` | `list-unsub` (`{method: "one-click", value: "https://..."}`) |
+| `track_opens` | `tracking_open` |
+| `expires` | `expires` (`"1 day"` or ISO 8601) |
+| `dry_run` | `dry-run`: Sweego checks the message without sending it |
+
+Sweego accepts 5 custom headers and adds `X-` to each name itself: a message's `X-` headers are sent without
+their prefix, and a sixth one raises `Sweego::InvalidMessageError` before anything is sent. `List-Unsubscribe`
+and `List-Unsubscribe-Post` go through as they are. Sweego sets its own `Message-ID`; `In-Reply-To` and
+`References` cannot be sent through the API.
+
+## Errors
+
+| Error | When | Send again? |
+| --- | --- | --- |
+| `Sweego::ConnectionError` | timeout, refused or reset connection, TLS | yes |
+| `Sweego::ServerError` | 5xx | yes |
+| `Sweego::RateLimitError` | 429 | yes |
+| `Sweego::AuthenticationError` | 401: wrong or revoked API key | after fixing the key |
+| `Sweego::ForbiddenError` | 403: Sweego restricted the account | after Sweego lifts it |
+| `Sweego::InvalidRequestError` | 400, 404, 409, 413, 422 | no |
+| `Sweego::InvalidMessageError` | the message breaks a Sweego limit, caught before sending | no |
+
+The first three include `Sweego::TransientError`. Every API error carries `status` and `body`. A send that
+timed out may still have gone out, and Sweego takes no idempotency key: retrying it can send the email twice.
+
+## Webhooks
+
+```ruby
+event = Sweego::Webhook.verify!(
+  id: request.headers["webhook-id"],
+  timestamp: request.headers["webhook-timestamp"],
+  signature: request.headers["webhook-signature"],
+  body: request.raw_post,
+  secrets: ["..."], # the base64 secret of each webhook that may post here
+)
+event.type            # "delivered", "hard_bounce", "complaint", "email_opened", ...
+event.hard_bounce?    # also sent?, delivered?, soft_bounce?, complaint?, unsubscribed?, opened?, clicked?, inbound?
+event.swg_uid         # the message, as `swg_uids` returned it
+event.idempotency_key # the same on every redelivery of this event: deduplicate on it
+event["recipient"]    # any field of the payload
+```
+
+A wrong signature, or a timestamp more than five minutes away, raises `Sweego::Webhook::InvalidSignatureError`.
+
+## License
+
+MIT, by Level UP Solutions.

@@ -1,0 +1,14 @@
+name: Feature request
+description: A Sweego feature sweego does not reach yet
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What you are trying to do
+      description: The Sweego feature (a link to its documentation helps) and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: The code you would like to write
+      render: ruby

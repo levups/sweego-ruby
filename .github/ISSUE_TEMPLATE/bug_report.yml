@@ -1,0 +1,23 @@
+name: Bug report
+description: An email sent wrong or not at all, a webhook refused, a crash
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: Code
+      description: The smallest code that reproduces it.
+      render: ruby
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected and actual
+      description: What you expected, and the payload sent, Sweego's answer or the error and its backtrace. Remove your API key and your recipients' addresses.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versions
+      placeholder: sweego 0.1.0 (or commit), Rails 8.1, Ruby 4.0.1
+    validations:
+      required: true

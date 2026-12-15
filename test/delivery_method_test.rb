@@ -1,0 +1,34 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class DeliveryMethodTest < Minitest::Test
+  def build_message
+    message = Mail.new do
+      from "alice@example.com"
+      to "bob@example.com"
+      subject "Hello"
+      body "Hi Bob"
+    end
+    message.delivery_method(Sweego::Mail::DeliveryMethod, api_key: "key")
+    message
+  end
+
+  def test_delivers_through_the_api_and_keeps_the_delivery_on_the_message
+    stub_send
+    message = build_message
+
+    message.deliver
+
+    assert_equal "Hi Bob", sent_payload["message-txt"]
+    assert_equal "t-1", message.sweego_delivery.transaction_id
+  end
+
+  def test_returns_the_delivery_when_asked
+    stub_send
+
+    delivery = Sweego::Mail::DeliveryMethod.new(api_key: "key", return_response: true).deliver!(build_message)
+
+    assert_equal "t-1", delivery.transaction_id
+  end
+end

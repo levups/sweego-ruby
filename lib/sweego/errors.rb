@@ -1,0 +1,42 @@
+# frozen_string_literal: true
+
+module Sweego
+  class Error < StandardError; end
+
+  # Sending again may succeed: a network failure, a 5xx or a 429. `retry_on Sweego::TransientError`.
+  module TransientError; end
+
+  # The message cannot be sent as it is: fix it before sending again.
+  class InvalidMessageError < Error; end
+
+  class ConnectionError < Error
+    include TransientError
+  end
+
+  class ApiError < Error
+    attr_reader :status, :body
+
+    def initialize(status, body)
+      @status = status
+      @body = body
+      super("Sweego answered #{status}: #{body}")
+    end
+  end
+
+  # 400, 404, 409, 413 and 422: the request itself is wrong, sending it again fails again.
+  class InvalidRequestError < ApiError; end
+
+  # 401: the API key is missing, wrong or revoked.
+  class AuthenticationError < ApiError; end
+
+  # 403: Sweego restricted the account.
+  class ForbiddenError < ApiError; end
+
+  class RateLimitError < ApiError
+    include TransientError
+  end
+
+  class ServerError < ApiError
+    include TransientError
+  end
+end
