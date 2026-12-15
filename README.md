@@ -55,8 +55,8 @@ content id) become Sweego's fields. `sweego_options` takes:
 
 Sweego accepts 5 custom headers and adds `X-` to each name itself: a message's `X-` headers are sent without
 their prefix, and a sixth one raises `Sweego::InvalidMessageError` before anything is sent. `List-Unsubscribe`
-and `List-Unsubscribe-Post` go through as they are. Sweego sets its own `Message-ID`; `In-Reply-To` and
-`References` cannot be sent through the API.
+and `List-Unsubscribe-Post` go through as they are. Since every header gets the prefix, `Message-ID`, `In-Reply-To` and
+`References` cannot be set through the API as far as Sweego's documentation tells: threading replies needs SMTP.
 
 ## Errors
 

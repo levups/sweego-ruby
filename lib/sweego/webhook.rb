@@ -29,13 +29,23 @@ module Sweego
     def self.signed?(id, timestamp, signature, body, secrets)
       signed_content = "#{id}.#{timestamp}.#{body}"
 
-      Array(secrets).any? do |secret|
-        expected = Base64.strict_encode64(OpenSSL::HMAC.digest("SHA256", Base64.decode64(secret), signed_content))
+      signing_keys(secrets).any? do |key|
+        expected = Base64.strict_encode64(OpenSSL::HMAC.digest("SHA256", key, signed_content))
         OpenSSL.secure_compare(expected, signature.to_s)
       end
     end
 
-    private_class_method :fresh?, :signed?
+    # An empty key would let anyone sign: a missing or malformed secret is a configuration error, raised loudly.
+    def self.signing_keys(secrets)
+      keys = Array(secrets).map { |secret| Base64.strict_decode64(secret.to_s) }
+      raise ArgumentError, "Sweego webhook secrets are missing or empty" if keys.empty? || keys.any?(&:empty?)
+
+      keys
+    rescue ArgumentError => exception
+      raise ArgumentError, "Sweego webhook secrets must be base64, as Sweego gives them: #{exception.message}"
+    end
+
+    private_class_method :fresh?, :signed?, :signing_keys
 
     # One webhook: https://learn.sweego.io/docs/webhooks/payload
     Event = Data.define(:type, :swg_uid, :idempotency_key, :recipient, :occurred_at, :payload) do
@@ -56,15 +66,41 @@ module Sweego
         payload[key.to_s]
       end
 
-      def sent? = type == "email_sent"
-      def delivered? = type == "delivered"
-      def soft_bounce? = type == "soft_bounce"
-      def hard_bounce? = type == "hard_bounce"
-      def complaint? = type == "complaint"
-      def unsubscribed? = type == "list_unsub" || type == "email_clicked_unsub"
-      def opened? = type == "email_opened"
-      def clicked? = type == "email_clicked"
-      def inbound? = type == "email_inbound"
+      def sent?
+        type == "email_sent"
+      end
+
+      def delivered?
+        type == "delivered"
+      end
+
+      def soft_bounce?
+        type == "soft_bounce"
+      end
+
+      def hard_bounce?
+        type == "hard_bounce"
+      end
+
+      def complaint?
+        type == "complaint"
+      end
+
+      def unsubscribed?
+        type == "list_unsub" || type == "email_clicked_unsub"
+      end
+
+      def opened?
+        type == "email_opened"
+      end
+
+      def clicked?
+        type == "email_clicked"
+      end
+
+      def inbound?
+        type == "email_inbound"
+      end
     end
   end
 end

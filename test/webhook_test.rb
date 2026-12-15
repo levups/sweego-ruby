@@ -37,6 +37,12 @@ class WebhookTest < Minitest::Test
     assert_raises(Sweego::Webhook::InvalidSignatureError) { verify(signature: nil) }
   end
 
+  def test_refuses_to_verify_without_a_usable_secret
+    [[], [""], [nil], ["not base64!"]].each do |secrets|
+      assert_raises(ArgumentError) { verify(secrets:) }
+    end
+  end
+
   def test_refuses_a_stale_webhook
     stale = NOW.to_i - 301
 
