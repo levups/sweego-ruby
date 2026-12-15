@@ -59,7 +59,7 @@ module Sweego
         refuse "Sweego takes one Reply-To address" if contacts(:reply_to).size > 1
         refuse "Sweego cannot send #{unsendable_types.join(", ")} parts" if unsendable_types.any?
         refuse "Set List-Unsubscribe as a header or as the list_unsubscribe option, not both" if
-          fields.key?("list-unsub") && unprefixed_headers.key?("List-Unsubscribe")
+          fields.key?("list-unsub") && unprefixed_headers.keys.any? { |name| name.casecmp?("List-Unsubscribe") }
       end
 
       def refuse(reason)
@@ -107,18 +107,19 @@ module Sweego
         prefixed_headers.merge(unprefixed_headers)
       end
 
+      # Header names are case-insensitive: X-Campaign-Id and x-campaign-id are the same header.
       def prefixed_headers
         fields = @message.header.fields.select { |field| field.name.match?(/\AX-/i) }
-        value_by_name = fields.group_by { |field| field.name.sub(/\AX-/i, "") }
-          .transform_values { |same_name| same_name.to_set(&:value) }
-        raise_on_too_many_headers(value_by_name.size)
-        raise_on_conflicting_headers(value_by_name)
-        value_by_name.transform_values(&:first)
+        fields_by_name = fields.group_by { |field| field.name.downcase }.values
+        raise_on_too_many_headers(fields_by_name.size)
+        raise_on_conflicting_headers(fields_by_name)
+        fields_by_name.to_h { |same_name| [same_name.first.name.sub(/\AX-/i, ""), same_name.first.value] }
       end
 
-      def raise_on_conflicting_headers(value_by_name)
-        conflicting_names = value_by_name.select { |_name, values| values.size > 1 }.keys
-        refuse "X-#{conflicting_names.join(", X-")} set twice with different values" if conflicting_names.any?
+      def raise_on_conflicting_headers(fields_by_name)
+        conflicting = fields_by_name.select { |same_name| same_name.uniq(&:value).size > 1 }
+        names = conflicting.map { |same_name| same_name.first.name }
+        refuse "#{names.join(", ")} set twice with different values" if names.any?
       end
 
       def unprefixed_headers

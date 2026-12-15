@@ -79,6 +79,12 @@ class ClientTest < Minitest::Test
     end
   end
 
+  def test_a_request_timeout_is_worth_retrying
+    stub_request(:post, SEND_URL).to_return(status: 408, body: "Request Timeout")
+
+    assert_raises(Sweego::ServerError) { client.send_email(subject: "Hello") }
+  end
+
   def test_wraps_network_errors
     stub_request(:post, SEND_URL).to_timeout
 
