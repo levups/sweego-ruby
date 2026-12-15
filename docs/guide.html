@@ -56,25 +56,6 @@
       </ul>
     </header>
 
-    <section class="agent" id="agent" aria-labelledby="agent-title">
-      <h2 id="agent-title">Install with a coding agent</h2>
-      <p>Using Claude Code, Cursor, Codex or another coding agent? Paste this prompt in your project. It points the agent at this documentation, written out for it in one file, and asks for the safe defaults.</p>
-<pre><code class="language-plaintext" id="agent-prompt">Add the sweego gem to this project to send email through the Sweego API.
-
-Read https://levups.github.io/sweego-ruby/llms-full.txt first. If this is a Rails app, use sweego-rails instead and read https://levups.github.io/sweego-rails/llms-full.txt.
-
-- Add gem "sweego" to the Gemfile and run bundle install.
-- Read the API key from SWEEGO_API_KEY or the app's encrypted secrets. Never write it in the code.
-- Send with Sweego::Client, or with Sweego::Mail::DeliveryMethod if the app builds Mail::Message objects.
-- Retry Sweego::TransientError only. A send that timed out may have gone out: say where a retry could send an email twice.
-- If the app receives Sweego webhooks, verify them with Sweego::Webhook.verify! on the raw request body and skip an event whose idempotency_key was already handled.
-- In tests, stub https://api.sweego.io with WebMock. Never call the live API.
-
-Then show me the diff and list what I must set up in the Sweego dashboard myself.</code></pre>
-      <button class="copy" type="button" data-copies="agent-prompt">Copy the prompt</button>
-      <p class="agent-links"><a href="llms.txt">llms.txt</a>: an index of this site for agents. <a href="llms-full.txt">llms-full.txt</a>: the README and the guide in one Markdown file.</p>
-    </section>
-
     <section id="before" aria-labelledby="before-title">
       <h2 id="before-title">Before you start</h2>
       <div class="prose">
@@ -95,8 +76,9 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
 
 <pre><code class="language-ruby"><span class="c1"># Gemfile</span>
 <span class="n">gem</span> <span class="s2">"sweego"</span></code></pre>
-        <p>Then run <code>bundle install</code>. The gem needs Ruby 3.3 or later. It depends only on <code>json</code> and <code>base64</code>; the mail gem integration uses the mail gem your app already has, version 2.8 or later.</p>
+        <p>Then run <code>bundle install</code>. The gem needs Ruby 3.3 or later. It depends only on <code>json</code>; the mail gem integration uses the mail gem your app already has, version 2.8 or later.</p>
         <p>In a Rails app, install <a href="https://levups.github.io/sweego-rails/">Sweego Rails</a> instead: it brings this gem along and plugs it into Action Mailer.</p>
+        <p>A coding agent can install the gem for you with <a href="index.html#agent">the prompt on the home page</a>.</p>
         <p class="caveat">This is not an official Sweego library. It is written and maintained by Level UP Solutions, and Sweego has not reviewed it.</p>
       </div>
     </section>
@@ -209,10 +191,10 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
           <tbody>
             <tr><td><code>api_key</code></td><td>The API key. Left out, the client reads <code>SWEEGO_API_KEY</code>.</td></tr>
             <tr><td><code>base_url</code></td><td>Another address for the API, <code>https://api.sweego.io</code> by default.</td></tr>
-            <tr><td><code>return_response: true</code></td><td>Makes <code>deliver!</code> return the delivery instead of the delivery method, as the mail gem's SMTP method does with its response.</td></tr>
+            <tr><td><code>return_response: true</code></td><td>The mail gem's own setting, not Sweego's: <code>message.deliver!</code> then returns the delivery instead of the message, as it does with the SMTP response.</td></tr>
           </tbody>
         </table>
-        <p>After delivery, <code>message.sweego_delivery</code> holds what Sweego answered: the same object as <a href="#sending"><code>send_email</code></a> returns.</p>
+        <p>After delivery, <code>message.sweego_delivery</code> holds what Sweego answered, with or without <code>return_response</code>: the same object as <a href="#sending"><code>send_email</code></a> returns.</p>
       </div>
     </section>
 
@@ -235,7 +217,7 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
             <tr><td><code>dry_run</code><br><code>dry-run</code></td><td><code>true</code>: Sweego takes the message without delivering it. See <a href="#dry-runs">Dry runs</a>.</td></tr>
           </tbody>
         </table>
-        <p>An option the gem doesn't know raises <code>ArgumentError</code> before anything is sent, so a typo doesn't quietly drop a setting.</p>
+        <p>An option the gem doesn't know raises <code>ArgumentError</code> as soon as it is set, on the <code>sweego_options =</code> line rather than at delivery: a typo fails in your tests and in development too, where the message rarely goes through Sweego, instead of quietly dropping a setting.</p>
       </div>
     </section>
 
@@ -248,7 +230,7 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
 
 <span class="n">message</span><span class="p">.</span><span class="nf">attachments</span><span class="p">.</span><span class="nf">inline</span><span class="p">[</span><span class="s2">"logo.png"</span><span class="p">]</span> <span class="o">=</span> <span class="no">File</span><span class="p">.</span><span class="nf">binread</span><span class="p">(</span><span class="s2">"logo.png"</span><span class="p">)</span>
 <span class="n">logo_url</span> <span class="o">=</span> <span class="n">message</span><span class="p">.</span><span class="nf">attachments</span><span class="p">[</span><span class="s2">"logo.png"</span><span class="p">].</span><span class="nf">url</span> <span class="c1"># "cid:...", for &lt;img src&gt; in the HTML part</span></code></pre>
-        <p>An inline image is sent with <code>"disposition" =&gt; "inline"</code> and its <code>content_id</code>, so the HTML can show it with <code>&lt;img src="cid:..."&gt;</code>. With the plain client, write the same fields yourself: <code>{"filename" =&gt; "invoice.pdf", "content" =&gt; Base64.strict_encode64(bytes)}</code>.</p>
+        <p>An inline image is sent with <code>"disposition" =&gt; "inline"</code> and its <code>content_id</code>, so the HTML can show it with <code>&lt;img src="cid:..."&gt;</code>. With the plain client, write the same fields yourself: <code>{"filename" =&gt; "invoice.pdf", "content" =&gt; [bytes].pack("m0")}</code>, where <code>pack("m0")</code> is Ruby's built-in base64 encoding.</p>
         <ul>
           <li>The whole email, attachments included, must stay under 20 MB. For a bigger file, put it online and send a link.</li>
           <li>Sweego accepts a <a href="https://learn.sweego.io/docs/emails/attachments">list of file types</a> (PDF, images, office documents, archives and a few more) and refuses the others.</li>
@@ -351,29 +333,32 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
           <li>Copy the webhook's secret: a base64 string that Sweego uses to sign each request. See <a href="https://learn.sweego.io/docs/webhooks/setup">Webhooks setup</a>.</li>
         </ol>
         <h3>Verifying a request</h3>
-        <p>Anyone can post to your URL. Before trusting a request, check that Sweego signed it with your secret. Pass the three <code>webhook-*</code> headers and the body exactly as received, before any JSON parsing:</p>
+        <p>Anyone can post to your URL. Before trusting a request, check that Sweego signed it with your secret. Pass the request's headers and its body exactly as received, before any JSON parsing:</p>
 <pre><code class="language-ruby"><span class="n">event</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="p">.</span><span class="nf">verify!</span><span class="p">(</span>
-  <span class="ss">id: </span><span class="n">request</span><span class="p">.</span><span class="nf">headers</span><span class="p">[</span><span class="s2">"webhook-id"</span><span class="p">],</span>
-  <span class="ss">timestamp: </span><span class="n">request</span><span class="p">.</span><span class="nf">headers</span><span class="p">[</span><span class="s2">"webhook-timestamp"</span><span class="p">],</span>
-  <span class="ss">signature: </span><span class="n">request</span><span class="p">.</span><span class="nf">headers</span><span class="p">[</span><span class="s2">"webhook-signature"</span><span class="p">],</span>
+  <span class="ss">headers: </span><span class="n">request</span><span class="p">.</span><span class="nf">headers</span><span class="p">,</span>
   <span class="ss">body: </span><span class="n">request</span><span class="p">.</span><span class="nf">raw_post</span><span class="p">,</span>
   <span class="ss">secrets: </span><span class="p">[</span><span class="no">ENV</span><span class="p">.</span><span class="nf">fetch</span><span class="p">(</span><span class="s2">"SWEEGO_WEBHOOK_SECRET"</span><span class="p">)]</span>
 <span class="p">)</span></code></pre>
         <ul>
+          <li><code>headers</code> is anything that answers <code>[]</code> with the <code>webhook-id</code>, <code>webhook-timestamp</code> and <code>webhook-signature</code> headers: Rails' <code>request.headers</code>, or a Hash with those three keys.</li>
           <li>A wrong signature, or a timestamp more than five minutes from your clock, raises <code>Sweego::Webhook::InvalidSignatureError</code>: answer 401. The time window stops an old request, captured and posted again, from passing.</li>
+          <li>A signed body that is not a JSON object with an <code>event_type</code>, or whose <code>timestamp</code> is not a date, raises <code>Sweego::Webhook::InvalidPayloadError</code>: answer 400.</li>
           <li>Each Sweego webhook has its own secret. If several post to the same URL (one per domain, say), pass all their secrets: a request signed with any of them passes.</li>
-          <li>An empty or malformed secret raises <code>ArgumentError</code>: a configuration mistake shows at once instead of letting every request through.</li>
+          <li>Missing, empty or non-base64 secrets raise <code>ArgumentError</code>: a configuration mistake shows at once instead of letting every request through.</li>
         </ul>
-        <p>The same in a bare Rack app, where headers live in the env:</p>
+        <p>The same in a bare Rack app, where the headers live in the env under other names:</p>
 <pre><code class="language-ruby"><span class="c1"># config.ru</span>
 <span class="nb">require</span> <span class="s2">"sweego"</span>
 
-<span class="n">run</span> <span class="nb">lambda</span> <span class="k">do</span> <span class="o">|</span><span class="n">env</span><span class="o">|</span>
+<span class="n">run</span> <span class="o">-&gt;</span><span class="p">(</span><span class="n">env</span><span class="p">)</span> <span class="k">do</span>
   <span class="n">request</span> <span class="o">=</span> <span class="no">Rack</span><span class="o">::</span><span class="no">Request</span><span class="p">.</span><span class="nf">new</span><span class="p">(</span><span class="n">env</span><span class="p">)</span>
+  <span class="n">headers</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"webhook-id"</span> <span class="o">=&gt;</span> <span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_ID"</span><span class="p">],</span>
+    <span class="s2">"webhook-timestamp"</span> <span class="o">=&gt;</span> <span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_TIMESTAMP"</span><span class="p">],</span>
+    <span class="s2">"webhook-signature"</span> <span class="o">=&gt;</span> <span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_SIGNATURE"</span><span class="p">]</span>
+  <span class="p">}</span>
   <span class="n">event</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="p">.</span><span class="nf">verify!</span><span class="p">(</span>
-    <span class="ss">id: </span><span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_ID"</span><span class="p">],</span>
-    <span class="ss">timestamp: </span><span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_TIMESTAMP"</span><span class="p">],</span>
-    <span class="ss">signature: </span><span class="n">env</span><span class="p">[</span><span class="s2">"HTTP_WEBHOOK_SIGNATURE"</span><span class="p">],</span>
+    <span class="n">headers</span><span class="p">:,</span>
     <span class="ss">body: </span><span class="n">request</span><span class="p">.</span><span class="nf">body</span><span class="p">.</span><span class="nf">read</span><span class="p">,</span>
     <span class="ss">secrets: </span><span class="p">[</span><span class="no">ENV</span><span class="p">.</span><span class="nf">fetch</span><span class="p">(</span><span class="s2">"SWEEGO_WEBHOOK_SECRET"</span><span class="p">)]</span>
   <span class="p">)</span>
@@ -381,6 +366,8 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
   <span class="p">[</span><span class="mi">200</span><span class="p">,</span> <span class="p">{},</span> <span class="p">[]]</span>
 <span class="k">rescue</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="o">::</span><span class="no">InvalidSignatureError</span>
   <span class="p">[</span><span class="mi">401</span><span class="p">,</span> <span class="p">{},</span> <span class="p">[]]</span>
+<span class="k">rescue</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="o">::</span><span class="no">InvalidPayloadError</span>
+  <span class="p">[</span><span class="mi">400</span><span class="p">,</span> <span class="p">{},</span> <span class="p">[]]</span>
 <span class="k">end</span></code></pre>
         <h3>Reading the event</h3>
         <table class="options">
@@ -456,12 +443,12 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
 <span class="k">end</span></code></pre>
         <p>To test what your app does when Sweego fails, return the status you want: <code>to_return(status: 422, body: '{"detail":"..."}')</code> raises <code>Sweego::InvalidRequestError</code>, and <code>to_timeout</code> raises <code>Sweego::ConnectionError</code>.</p>
         <p>With the mail gem, tests usually swap the delivery method for the mail gem's own: <code>Mail.defaults { delivery_method :test }</code>, then read <code>Mail::TestMailer.deliveries</code>. Keep one WebMock test with <code>Sweego::Mail::DeliveryMethod</code> to cover the real path.</p>
-        <p>To test your webhook endpoint, sign a body yourself with a test secret, the way Sweego does:</p>
-<pre><code class="language-ruby"><span class="n">secret</span> <span class="o">=</span> <span class="no">Base64</span><span class="p">.</span><span class="nf">strict_encode64</span><span class="p">(</span><span class="s2">"test secret"</span><span class="p">)</span>
+        <p>To test your webhook endpoint, sign a body with a test secret: <code>Sweego::Webhook.signature</code> returns the signature Sweego would send.</p>
+<pre><code class="language-ruby"><span class="n">secret</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"test secret"</span><span class="p">].</span><span class="nf">pack</span><span class="p">(</span><span class="s2">"m0"</span><span class="p">)</span> <span class="c1"># base64, as Sweego gives secrets</span>
 <span class="n">body</span> <span class="o">=</span> <span class="no">JSON</span><span class="p">.</span><span class="nf">generate</span><span class="p">(</span><span class="ss">event_type: </span><span class="s2">"hard_bounce"</span><span class="p">,</span> <span class="ss">swg_uid: </span><span class="s2">"02-1"</span><span class="p">,</span> <span class="ss">idempotency_key: </span><span class="s2">"k-1"</span><span class="p">,</span> <span class="ss">recipient: </span><span class="s2">"alice@example.com"</span><span class="p">)</span>
 <span class="nb">id</span> <span class="o">=</span> <span class="s2">"msg_1"</span>
 <span class="n">timestamp</span> <span class="o">=</span> <span class="no">Time</span><span class="p">.</span><span class="nf">now</span><span class="p">.</span><span class="nf">to_i</span><span class="p">.</span><span class="nf">to_s</span>
-<span class="n">signature</span> <span class="o">=</span> <span class="no">Base64</span><span class="p">.</span><span class="nf">strict_encode64</span><span class="p">(</span><span class="no">OpenSSL</span><span class="o">::</span><span class="no">HMAC</span><span class="p">.</span><span class="nf">digest</span><span class="p">(</span><span class="s2">"SHA256"</span><span class="p">,</span> <span class="no">Base64</span><span class="p">.</span><span class="nf">decode64</span><span class="p">(</span><span class="n">secret</span><span class="p">),</span> <span class="s2">"</span><span class="si">#{</span><span class="nb">id</span><span class="si">}</span><span class="s2">.</span><span class="si">#{</span><span class="n">timestamp</span><span class="si">}</span><span class="s2">.</span><span class="si">#{</span><span class="n">body</span><span class="si">}</span><span class="s2">"</span><span class="p">))</span>
+<span class="n">signature</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="p">.</span><span class="nf">signature</span><span class="p">(</span><span class="nb">id</span><span class="p">:,</span> <span class="n">timestamp</span><span class="p">:,</span> <span class="n">body</span><span class="p">:,</span> <span class="n">secret</span><span class="p">:)</span>
 
 <span class="c1"># Post body with the webhook-id, webhook-timestamp and webhook-signature headers,</span>
 <span class="c1"># and configure the endpoint with the same secret.</span></code></pre>
@@ -500,15 +487,5 @@ Then show me the diff and list what I must set up in the Sweego dashboard myself
     <p><a href="https://github.com/levups/sweego-ruby">Source on GitHub</a></p>
   </footer>
 </div>
-<script>
-  for (const button of document.querySelectorAll(".agent .copy")) {
-    button.addEventListener("click", async () => {
-      const prompt = document.getElementById(button.dataset.copies).textContent;
-      await navigator.clipboard.writeText(prompt);
-      button.textContent = "Copied";
-      setTimeout(() => { button.textContent = "Copy the prompt"; }, 2000);
-    });
-  }
-</script>
 </body>
 </html>

@@ -78,6 +78,9 @@ content id) become Sweego's fields. `sweego_options` takes:
 | `expires` | `expires` (`"1 day"` or `"2026-08-20 16:31:00"`) |
 | `dry_run` | `dry-run`: Sweego checks the message without sending it |
 
+An unknown option raises `ArgumentError` as soon as it is set, not at delivery: a typo fails in tests and in
+development too, where the message rarely goes through Sweego.
+
 Per Sweego's documentation, it accepts 5 custom headers and adds `X-` to each name itself: a message's `X-`
 headers are sent without their prefix, and a sixth one raises `Sweego::InvalidMessageError` before anything is
 sent. `List-Unsubscribe` and `List-Unsubscribe-Post` go through as they are. Since every header gets the prefix,
@@ -103,9 +106,7 @@ timed out may still have gone out, and Sweego takes no idempotency key: retrying
 
 ```ruby
 event = Sweego::Webhook.verify!(
-  id: request.headers["webhook-id"],
-  timestamp: request.headers["webhook-timestamp"],
-  signature: request.headers["webhook-signature"],
+  headers: request.headers, # or a Hash with "webhook-id", "webhook-timestamp" and "webhook-signature"
   body: request.raw_post,
   secrets: ["..."], # the base64 secret of each webhook that may post here
 )
@@ -117,6 +118,12 @@ event["recipient"]    # any field of the payload
 ```
 
 A wrong signature, or a timestamp more than five minutes away, raises `Sweego::Webhook::InvalidSignatureError`.
+A signed body that is not a JSON object with an `event_type`, or whose `timestamp` is not a date, raises
+`Sweego::Webhook::InvalidPayloadError`. Missing, empty or non-base64 secrets raise `ArgumentError`: a configuration
+error, not a bad request.
+
+In tests, `Sweego::Webhook.signature(id:, timestamp:, body:, secret:)` returns the signature Sweego would send, to
+post a signed webhook to your app.
 
 ## License
 

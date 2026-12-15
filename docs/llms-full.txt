@@ -78,6 +78,9 @@ content id) become Sweego's fields. `sweego_options` takes:
 | `expires` | `expires` (`"1 day"` or `"2026-08-20 16:31:00"`) |
 | `dry_run` | `dry-run`: Sweego checks the message without sending it |
 
+An unknown option raises `ArgumentError` as soon as it is set, not at delivery: a typo fails in tests and in
+development too, where the message rarely goes through Sweego.
+
 Per Sweego's documentation, it accepts 5 custom headers and adds `X-` to each name itself: a message's `X-`
 headers are sent without their prefix, and a sixth one raises `Sweego::InvalidMessageError` before anything is
 sent. `List-Unsubscribe` and `List-Unsubscribe-Post` go through as they are. Since every header gets the prefix,
@@ -103,9 +106,7 @@ timed out may still have gone out, and Sweego takes no idempotency key: retrying
 
 ```ruby
 event = Sweego::Webhook.verify!(
-  id: request.headers["webhook-id"],
-  timestamp: request.headers["webhook-timestamp"],
-  signature: request.headers["webhook-signature"],
+  headers: request.headers, # or a Hash with "webhook-id", "webhook-timestamp" and "webhook-signature"
   body: request.raw_post,
   secrets: ["..."], # the base64 secret of each webhook that may post here
 )
@@ -117,6 +118,12 @@ event["recipient"]    # any field of the payload
 ```
 
 A wrong signature, or a timestamp more than five minutes away, raises `Sweego::Webhook::InvalidSignatureError`.
+A signed body that is not a JSON object with an `event_type`, or whose `timestamp` is not a date, raises
+`Sweego::Webhook::InvalidPayloadError`. Missing, empty or non-base64 secrets raise `ArgumentError`: a configuration
+error, not a bad request.
+
+In tests, `Sweego::Webhook.signature(id:, timestamp:, body:, secret:)` returns the signature Sweego would send, to
+post a signed webhook to your app.
 
 ## License
 
@@ -127,27 +134,6 @@ MIT, by Level UP Solutions.
 <https://levups.github.io/sweego-ruby/guide.html>
 
 Everything the gem does, from your first email to verified webhooks, with what Sweego expects at each step. New to Sweego? Start with [Before you start](https://levups.github.io/sweego-ruby/guide.html#before).
-
-### Install with a coding agent
-
-Using Claude Code, Cursor, Codex or another coding agent? Paste this prompt in your project. It points the agent at this documentation, written out for it in one file, and asks for the safe defaults.
-
-```plaintext
-Add the sweego gem to this project to send email through the Sweego API.
-
-Read https://levups.github.io/sweego-ruby/llms-full.txt first. If this is a Rails app, use sweego-rails instead and read https://levups.github.io/sweego-rails/llms-full.txt.
-
-- Add gem "sweego" to the Gemfile and run bundle install.
-- Read the API key from SWEEGO_API_KEY or the app's encrypted secrets. Never write it in the code.
-- Send with Sweego::Client, or with Sweego::Mail::DeliveryMethod if the app builds Mail::Message objects.
-- Retry Sweego::TransientError only. A send that timed out may have gone out: say where a retry could send an email twice.
-- If the app receives Sweego webhooks, verify them with Sweego::Webhook.verify! on the raw request body and skip an event whose idempotency_key was already handled.
-- In tests, stub https://api.sweego.io with WebMock. Never call the live API.
-
-Then show me the diff and list what I must set up in the Sweego dashboard myself.
-```
-
-[llms.txt](https://levups.github.io/sweego-ruby/llms.txt): an index of this site for agents. [llms-full.txt](https://levups.github.io/sweego-ruby/llms-full.txt): the README and the guide in one Markdown file.
 
 ### Before you start
 
@@ -167,9 +153,11 @@ Treat the key like a password: whoever holds it can send email in your name. Kee
 gem "sweego"
 ```
 
-Then run `bundle install`. The gem needs Ruby 3.3 or later. It depends only on `json` and `base64`; the mail gem integration uses the mail gem your app already has, version 2.8 or later.
+Then run `bundle install`. The gem needs Ruby 3.3 or later. It depends only on `json`; the mail gem integration uses the mail gem your app already has, version 2.8 or later.
 
 In a Rails app, install [Sweego Rails](https://levups.github.io/sweego-rails/) instead: it brings this gem along and plugs it into Action Mailer.
+
+A coding agent can install the gem for you with [the prompt on the home page](https://levups.github.io/sweego-ruby/index.html#agent).
 
 This is not an official Sweego library. It is written and maintained by Level UP Solutions, and Sweego has not reviewed it.
 
@@ -281,9 +269,9 @@ From, To, Cc, Bcc, Reply-To, the subject, the text and HTML parts, the attachmen
 | --- | --- |
 | `api_key` | The API key. Left out, the client reads `SWEEGO_API_KEY`. |
 | `base_url` | Another address for the API, `https://api.sweego.io` by default. |
-| `return_response: true` | Makes `deliver!` return the delivery instead of the delivery method, as the mail gem's SMTP method does with its response. |
+| `return_response: true` | The mail gem's own setting, not Sweego's: `message.deliver!` then returns the delivery instead of the message, as it does with the SMTP response. |
 
-After delivery, `message.sweego_delivery` holds what Sweego answered: the same object as [`send_email`](https://levups.github.io/sweego-ruby/guide.html#sending) returns.
+After delivery, `message.sweego_delivery` holds what Sweego answered, with or without `return_response`: the same object as [`send_email`](https://levups.github.io/sweego-ruby/guide.html#sending) returns.
 
 ### Sweego options
 
@@ -301,7 +289,7 @@ With the mail gem, Sweego's own options go in `message.sweego_options`, a hash s
 | `expires` `expires` | A date after which the email may be deleted from the inbox: `"1 day"`, or a date and time such as `"2026-08-20 16:31:00"`, per Sweego's documentation. |
 | `dry_run` `dry-run` | `true`: Sweego takes the message without delivering it. See [Dry runs](https://levups.github.io/sweego-ruby/guide.html#dry-runs). |
 
-An option the gem doesn't know raises `ArgumentError` before anything is sent, so a typo doesn't quietly drop a setting.
+An option the gem doesn't know raises `ArgumentError` as soon as it is set, on the `sweego_options =` line rather than at delivery: a typo fails in your tests and in development too, where the message rarely goes through Sweego, instead of quietly dropping a setting.
 
 ### Attachments and inline images
 
@@ -314,7 +302,7 @@ message.attachments.inline["logo.png"] = File.binread("logo.png")
 logo_url = message.attachments["logo.png"].url # "cid:...", for <img src> in the HTML part
 ```
 
-An inline image is sent with `"disposition" => "inline"` and its `content_id`, so the HTML can show it with `<img src="cid:...">`. With the plain client, write the same fields yourself: `{"filename" => "invoice.pdf", "content" => Base64.strict_encode64(bytes)}`.
+An inline image is sent with `"disposition" => "inline"` and its `content_id`, so the HTML can show it with `<img src="cid:...">`. With the plain client, write the same fields yourself: `{"filename" => "invoice.pdf", "content" => [bytes].pack("m0")}`, where `pack("m0")` is Ruby's built-in base64 encoding.
 
 - The whole email, attachments included, must stay under 20 MB. For a bigger file, put it online and send a link.
 - Sweego accepts a [list of file types](https://learn.sweego.io/docs/emails/attachments) (PDF, images, office documents, archives and a few more) and refuses the others.
@@ -414,34 +402,37 @@ A webhook is the reverse of an API call: Sweego calls your app. Each time someth
 
 #### Verifying a request
 
-Anyone can post to your URL. Before trusting a request, check that Sweego signed it with your secret. Pass the three `webhook-*` headers and the body exactly as received, before any JSON parsing:
+Anyone can post to your URL. Before trusting a request, check that Sweego signed it with your secret. Pass the request's headers and its body exactly as received, before any JSON parsing:
 
 ```ruby
 event = Sweego::Webhook.verify!(
-  id: request.headers["webhook-id"],
-  timestamp: request.headers["webhook-timestamp"],
-  signature: request.headers["webhook-signature"],
+  headers: request.headers,
   body: request.raw_post,
   secrets: [ENV.fetch("SWEEGO_WEBHOOK_SECRET")]
 )
 ```
 
+- `headers` is anything that answers `[]` with the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers: Rails' `request.headers`, or a Hash with those three keys.
 - A wrong signature, or a timestamp more than five minutes from your clock, raises `Sweego::Webhook::InvalidSignatureError`: answer 401. The time window stops an old request, captured and posted again, from passing.
+- A signed body that is not a JSON object with an `event_type`, or whose `timestamp` is not a date, raises `Sweego::Webhook::InvalidPayloadError`: answer 400.
 - Each Sweego webhook has its own secret. If several post to the same URL (one per domain, say), pass all their secrets: a request signed with any of them passes.
-- An empty or malformed secret raises `ArgumentError`: a configuration mistake shows at once instead of letting every request through.
+- Missing, empty or non-base64 secrets raise `ArgumentError`: a configuration mistake shows at once instead of letting every request through.
 
-The same in a bare Rack app, where headers live in the env:
+The same in a bare Rack app, where the headers live in the env under other names:
 
 ```ruby
 # config.ru
 require "sweego"
 
-run lambda do |env|
+run ->(env) do
   request = Rack::Request.new(env)
+  headers = {
+    "webhook-id" => env["HTTP_WEBHOOK_ID"],
+    "webhook-timestamp" => env["HTTP_WEBHOOK_TIMESTAMP"],
+    "webhook-signature" => env["HTTP_WEBHOOK_SIGNATURE"]
+  }
   event = Sweego::Webhook.verify!(
-    id: env["HTTP_WEBHOOK_ID"],
-    timestamp: env["HTTP_WEBHOOK_TIMESTAMP"],
-    signature: env["HTTP_WEBHOOK_SIGNATURE"],
+    headers:,
     body: request.body.read,
     secrets: [ENV.fetch("SWEEGO_WEBHOOK_SECRET")]
   )
@@ -449,6 +440,8 @@ run lambda do |env|
   [200, {}, []]
 rescue Sweego::Webhook::InvalidSignatureError
   [401, {}, []]
+rescue Sweego::Webhook::InvalidPayloadError
+  [400, {}, []]
 end
 ```
 
@@ -529,14 +522,14 @@ To test what your app does when Sweego fails, return the status you want: `to_re
 
 With the mail gem, tests usually swap the delivery method for the mail gem's own: `Mail.defaults { delivery_method :test }`, then read `Mail::TestMailer.deliveries`. Keep one WebMock test with `Sweego::Mail::DeliveryMethod` to cover the real path.
 
-To test your webhook endpoint, sign a body yourself with a test secret, the way Sweego does:
+To test your webhook endpoint, sign a body with a test secret: `Sweego::Webhook.signature` returns the signature Sweego would send.
 
 ```ruby
-secret = Base64.strict_encode64("test secret")
+secret = ["test secret"].pack("m0") # base64, as Sweego gives secrets
 body = JSON.generate(event_type: "hard_bounce", swg_uid: "02-1", idempotency_key: "k-1", recipient: "alice@example.com")
 id = "msg_1"
 timestamp = Time.now.to_i.to_s
-signature = Base64.strict_encode64(OpenSSL::HMAC.digest("SHA256", Base64.decode64(secret), "#{id}.#{timestamp}.#{body}"))
+signature = Sweego::Webhook.signature(id:, timestamp:, body:, secret:)
 
 # Post body with the webhook-id, webhook-timestamp and webhook-signature headers,
 # and configure the endpoint with the same secret.
