@@ -7,7 +7,7 @@ module Sweego
     def self.from_response(body)
       new(
         transaction_id: body["transaction_id"],
-        swg_uids: body["swg_uids"].is_a?(Hash) ? body["swg_uids"] : {},
+        swg_uids: Hash.try_convert(body["swg_uids"]) || {},
         credit_left: body["credit_left"]
       )
     end

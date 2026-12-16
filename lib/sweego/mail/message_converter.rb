@@ -18,7 +18,10 @@ module Sweego
 
       # Sweego prefixes every header it is given with X-, and takes 5 at most besides these two.
       # https://learn.sweego.io/docs/emails/headers/custom_headers
-      UNPREFIXED_HEADERS = ["List-Unsubscribe", "List-Unsubscribe-Post"].freeze
+      UNPREFIXED_HEADER_BY_DOWNCASED_NAME = {
+        "list-unsubscribe" => "List-Unsubscribe",
+        "list-unsubscribe-post" => "List-Unsubscribe-Post"
+      }.freeze
       # Sweego's SMTP relay acts on these; its API takes the matching option instead.
       OPTION_BY_SMTP_HEADER = {
         "x-swg-dry-run" => :dry_run,
@@ -62,7 +65,7 @@ module Sweego
       end
 
       def raise_on_what_sweego_cannot_send(fields)
-        refuse "#{unreadable_address_headers.join(", ")} not a list of addresses" if unreadable_address_headers.any?
+        refuse "#{labels(unreadable_address_fields).join(", ")} not a list of addresses" if unreadable_address_fields.any?
         refuse "Sweego needs a To recipient" if contacts(:to).empty?
         refuse "Sweego takes one From address" if contacts(:from).size > 1
         refuse "Sweego takes one Reply-To address" if contacts(:reply_to).size > 1
@@ -79,17 +82,22 @@ module Sweego
         refuse "A subject or header value holds a line break" if line_break_in_headers?
       end
 
-      # Mail keeps a header it cannot parse as plain text, and records why. Each field counts: assigning a bad
-      # address over a good one adds a second field, and @message[] would only show the first.
-      def unreadable_address_headers
-        @unreadable_address_headers ||= @message.header.fields.filter_map do |field|
-          "#{field.name} (#{utf8(field.value)})" if ADDRESS_HEADERS.include?(field.name.downcase) && field.errors.any?
+      # Header names are case-insensitive. Mail keeps every field set, so one name can hold several: assigning a bad
+      # address over a good one, or an action's List-Unsubscribe over the mailer's default, adds a second field.
+      def fields_by_name
+        @fields_by_name ||= @message.header.fields.group_by { |field| field.name.downcase }
+      end
+
+      # Mail keeps a header it cannot parse as plain text, and records why.
+      def unreadable_address_fields
+        @unreadable_address_fields ||= fields_by_name.slice(*ADDRESS_HEADERS).values.flat_map do |fields|
+          fields.select { |field| field.errors.any? }
         end
       end
 
       # A raw Latin-1 header stays BINARY: joined to a UTF-8 one, it would raise.
-      def utf8(text)
-        String.new(text.to_s, encoding: Encoding::UTF_8).scrub
+      def labels(fields)
+        fields.map { |field| "#{field.name} (#{String.new(field.value.to_s, encoding: Encoding::UTF_8).scrub})" }
       end
 
       def refuse(reason)
@@ -115,12 +123,11 @@ module Sweego
 
       # An SMTP header next to its option is left out: sweego-rails' migration guide keeps both for a while.
       def missing_options
-        smtp_header_options = @message.header.fields.filter_map { |field| OPTION_BY_SMTP_HEADER[field.name.downcase] }
-        smtp_header_options.uniq - @message.sweego_options.keys
+        OPTION_BY_SMTP_HEADER.slice(*fields_by_name.keys).values - @message.sweego_options.keys
       end
 
       def prefixed_unsubscribe_header?
-        @message.header.fields.any? { |field| UNPREFIXED_HEADERS.any? { |name| "X-#{name}".casecmp?(field.name) } }
+        UNPREFIXED_HEADER_BY_DOWNCASED_NAME.keys.any? { |name| fields_by_name.key?("x-#{name}") }
       end
 
       # Mail's SMTP encoding would escape a CR or LF; the API takes the value as it is.
@@ -166,43 +173,37 @@ module Sweego
       end
 
       def headers
-        prefixed_headers.merge(unprefixed_headers)
+        @headers ||= prefixed_headers.merge(unprefixed_headers)
       end
 
-      # Header names are case-insensitive: X-Campaign-Id and x-campaign-id are the same header.
       def prefixed_headers
-        fields = @message.header.fields.select { |field| custom_header?(field) }
-        fields_by_name = fields.group_by { |field| field.name.downcase }.values
-        raise_on_too_many_headers(fields_by_name.size)
-        raise_on_conflicting_headers(fields_by_name)
-        fields_by_name.to_h { |same_name| [same_name.first.name.sub(/\AX-/i, ""), same_name.first.value] }
+        custom_fields = fields_by_name.select { |name, _fields| custom_header?(name) }.values
+        raise_on_too_many_headers(custom_fields.size)
+        first_value_by_name(custom_fields) { |name| name.sub(/\AX-/i, "") }
       end
 
-      def custom_header?(field)
-        field.name.match?(/\AX-/i) && !OPTION_BY_SMTP_HEADER.key?(field.name.downcase)
+      def custom_header?(name)
+        name.start_with?("x-") && !OPTION_BY_SMTP_HEADER.key?(name)
       end
 
-      def raise_on_conflicting_headers(fields_by_name)
-        conflicting = fields_by_name.select { |same_name| same_name.uniq(&:value).size > 1 }
-        names = conflicting.map { |same_name| same_name.first.name }
-        refuse "#{names.join(", ")} set twice with different values" if names.any?
-      end
-
+      # Sent under their own spelling, whatever the message's.
       def unprefixed_headers
-        @unprefixed_headers ||= read_unprefixed_headers
+        @unprefixed_headers ||= first_value_by_name(unprefixed_fields) do |name|
+          UNPREFIXED_HEADER_BY_DOWNCASED_NAME[name.downcase]
+        end
       end
 
-      # Sent under their own spelling, whatever the message's. Mail adds a second List-Unsubscribe rather than
-      # replacing the first, so a mailer default and an action's own can both be there.
-      def read_unprefixed_headers
-        fields = @message.header.fields.select { |field| unprefixed_name(field) }
-        fields_by_name = fields.group_by { |field| unprefixed_name(field) }
-        raise_on_conflicting_headers(fields_by_name.values)
-        fields_by_name.transform_values { |same_name| same_name.first.value }
+      def unprefixed_fields
+        fields_by_name.slice(*UNPREFIXED_HEADER_BY_DOWNCASED_NAME.keys).values
       end
 
-      def unprefixed_name(field)
-        UNPREFIXED_HEADERS.find { |name| name.casecmp?(field.name) }
+      # A header set twice must agree, since Sweego takes one value per name.
+      def first_value_by_name(same_name_fields)
+        conflicting = same_name_fields.select { |fields| fields.uniq(&:value).size > 1 }
+        refuse "#{conflicting.map { |fields| fields.first.name }.join(", ")} set twice with different values" if
+          conflicting.any?
+
+        same_name_fields.to_h { |fields| [yield(fields.first.name), fields.first.value] }
       end
 
       def raise_on_too_many_headers(prefixed_count)
@@ -226,12 +227,12 @@ module Sweego
 
       # An attachment the HTML shows through cid: is inline, whatever its Content-Disposition says.
       def shown_in_html?(attachment)
-        attachment.inline? || (attachment.has_content_id? && html_body.to_s.match?(cid_reference(attachment)))
+        attachment.inline? || (attachment.has_content_id? && referenced_cids.include?(attachment.cid.downcase))
       end
 
       # URL schemes ignore case, and the whole id must match: cid:logo@x is not cid:logo@x.dark.
-      def cid_reference(attachment)
-        /cid:#{Regexp.escape(attachment.cid)}(?![^"'\s>)])/i
+      def referenced_cids
+        @referenced_cids ||= html_body.to_s.scan(/cid:([^"'\s>)]+)/i).to_set { |(cid)| cid.downcase }
       end
 
       def sweego_fields
