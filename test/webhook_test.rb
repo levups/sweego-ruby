@@ -98,6 +98,25 @@ class WebhookTest < Minitest::Test
     assert_equal "reply-42@example.com", event.recipient
   end
 
+  def test_signed_headers_pass_verification
+    headers = Sweego::Webhook.signed_headers(body: BODY, secret: SECRET, timestamp: NOW.to_i)
+
+    assert_predicate Sweego::Webhook.verify!(headers:, body: BODY, secrets: [SECRET], now: NOW), :hard_bounce?
+    assert_equal "msg_test", headers["webhook-id"]
+  end
+
+  def test_rebuilds_an_event_from_its_payload
+    event = verify
+
+    assert_equal event, Sweego::Webhook::Event.from_payload(event.payload)
+  end
+
+  def test_refuses_a_payload_that_is_not_an_event
+    [[], {}, {event_type: "delivered"}, nil, {"event_type" => "delivered", "timestamp" => "yesterday"}].each do |payload|
+      assert_raises(Sweego::Webhook::InvalidPayloadError) { Sweego::Webhook::Event.from_payload(payload) }
+    end
+  end
+
   def test_refuses_a_signed_body_that_is_not_an_event
     ["[]", "{}", "not json", '{"event_type":"delivered","timestamp":"yesterday"}',
       '{"event_type":"delivered","timestamp":1734000000}'].each do |body|

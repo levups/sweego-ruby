@@ -62,6 +62,14 @@ class ClientTest < Minitest::Test
     refute_kind_of Sweego::TransientError, Sweego::InvalidRequestError.new(422, "")
   end
 
+  def test_final_errors_are_the_ones_sending_again_cannot_help
+    final_errors = [Sweego::InvalidRequestError.new(422, ""), Sweego::InvalidMessageError.new, Sweego::UnreadableAnswerError.new]
+    other_errors = [Sweego::ServerError.new(500, ""), Sweego::AuthenticationError.new(401, ""), Sweego::ForbiddenError.new(403, "")]
+
+    final_errors.each { |error| assert_kind_of Sweego::FinalError, error }
+    other_errors.each { |error| refute_kind_of Sweego::FinalError, error }
+  end
+
   def test_an_unreadable_answer_to_an_accepted_send_is_not_worth_retrying
     ["", "[]", "not json"].each do |body|
       stub_request(:post, SEND_URL).to_return(status: 200, body:)

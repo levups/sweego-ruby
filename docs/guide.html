@@ -277,7 +277,7 @@
             <tr><td><code>UnreadableAnswerError</code></td><td>Sweego answered 2xx, so it accepted the email, but its answer cannot be read. <strong>Don't send it again</strong>: the email went out, and a retry would send it twice. Check Sweego's logs.</td></tr>
           </tbody>
         </table>
-        <p>The first three include <code>Sweego::TransientError</code>: rescue that module to catch every error worth a retry, and nothing else.</p>
+        <p>The first three include <code>Sweego::TransientError</code>: rescue that module to catch every error worth a retry, and nothing else. The last three include <code>Sweego::FinalError</code>: sending again cannot help, so give up on them, and report them, since the email may be lost.</p>
       </div>
     </section>
 
@@ -288,11 +288,7 @@
         <p>The gem never retries on its own: whether and when to send again is your app's call. In a background job, retry the transient errors and give up on the rest. With Active Job:</p>
 <pre><code class="language-ruby"><span class="k">class</span> <span class="nc">ShippingNoticeJob</span> <span class="o">&lt;</span> <span class="no">ApplicationJob</span>
   <span class="n">retry_on</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">TransientError</span><span class="p">,</span> <span class="ss">wait: :polynomially_longer</span><span class="p">,</span> <span class="ss">attempts: </span><span class="mi">10</span>
-  <span class="n">discard_on</span><span class="p">(</span>
-    <span class="no">Sweego</span><span class="o">::</span><span class="no">InvalidRequestError</span><span class="p">,</span>
-    <span class="no">Sweego</span><span class="o">::</span><span class="no">InvalidMessageError</span><span class="p">,</span>
-    <span class="no">Sweego</span><span class="o">::</span><span class="no">UnreadableAnswerError</span> <span class="c1"># Sweego accepted it: a retry would send it twice</span>
-  <span class="p">)</span> <span class="k">do</span> <span class="o">|</span><span class="n">job</span><span class="p">,</span> <span class="n">exception</span><span class="o">|</span>
+  <span class="n">discard_on</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">FinalError</span> <span class="k">do</span> <span class="o">|</span><span class="n">job</span><span class="p">,</span> <span class="n">exception</span><span class="o">|</span>
     <span class="no">Rails</span><span class="p">.</span><span class="nf">error</span><span class="p">.</span><span class="nf">report</span><span class="p">(</span><span class="n">exception</span><span class="p">,</span> <span class="ss">handled: </span><span class="kp">true</span><span class="p">)</span> <span class="c1"># a discarded email may be lost: make it visible</span>
   <span class="k">end</span>
 
@@ -351,6 +347,7 @@
           <li><code>headers</code> is anything that answers <code>[]</code> with the <code>webhook-id</code>, <code>webhook-timestamp</code> and <code>webhook-signature</code> headers: Rails' <code>request.headers</code>, or a Hash with those three keys.</li>
           <li>A wrong signature, or a timestamp more than five minutes from your clock, raises <code>Sweego::Webhook::InvalidSignatureError</code>: answer 401. The time window stops an old request, captured and posted again, from passing.</li>
           <li>A signed body that is not a JSON object with an <code>event_type</code>, or whose <code>timestamp</code> is not a date string, raises <code>Sweego::Webhook::InvalidPayloadError</code>: answer 400.</li>
+          <li>A job handed an event's <code>payload</code>, through Active Job for instance, rebuilds the event with <code>Sweego::Webhook::Event.from_payload(payload)</code>, which raises the same error on a Hash that is not an event.</li>
           <li>Each Sweego webhook has its own secret. If several post to the same URL (one per domain, say), pass all their secrets: a request signed with any of them passes.</li>
           <li>A missing secret, or one that is not base64 or decodes to fewer than 32 bytes (Sweego's are 48), raises <code>ArgumentError</code>: a configuration mistake shows at once instead of letting every request through. Every secret of the list is checked on each request, so a bad one fails even when an earlier one matches.</li>
         </ul>
@@ -471,15 +468,12 @@
 <span class="k">end</span></code></pre>
         <p>To test what your app does when Sweego fails, return the status you want: <code>to_return(status: 422, body: '{"detail":"..."}')</code> raises <code>Sweego::InvalidRequestError</code>, and <code>to_timeout</code> raises <code>Sweego::ConnectionError</code>.</p>
         <p>With the mail gem, tests usually swap the delivery method for the mail gem's own: <code>Mail.defaults { delivery_method :test }</code>, then read <code>Mail::TestMailer.deliveries</code>. Keep one WebMock test with <code>Sweego::Mail::DeliveryMethod</code> to cover the real path.</p>
-        <p>To test your webhook endpoint, sign a body with a test secret: <code>Sweego::Webhook.signature</code> returns the signature Sweego would send.</p>
+        <p>To test your webhook endpoint, sign a body with a test secret: <code>Sweego::Webhook.signed_headers</code> returns the three headers Sweego would send with it, and <code>Sweego::Webhook.signature</code> the signature alone.</p>
 <pre><code class="language-ruby"><span class="n">secret</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"a webhook secret, as long as Sweego's own ones"</span><span class="p">].</span><span class="nf">pack</span><span class="p">(</span><span class="s2">"m0"</span><span class="p">)</span> <span class="c1"># base64, as Sweego gives secrets</span>
 <span class="n">body</span> <span class="o">=</span> <span class="no">JSON</span><span class="p">.</span><span class="nf">generate</span><span class="p">(</span><span class="ss">event_type: </span><span class="s2">"hard_bounce"</span><span class="p">,</span> <span class="ss">swg_uid: </span><span class="s2">"02-1"</span><span class="p">,</span> <span class="ss">idempotency_key: </span><span class="s2">"k-1"</span><span class="p">,</span> <span class="ss">recipient: </span><span class="s2">"alice@example.com"</span><span class="p">)</span>
-<span class="nb">id</span> <span class="o">=</span> <span class="s2">"msg_1"</span>
-<span class="n">timestamp</span> <span class="o">=</span> <span class="no">Time</span><span class="p">.</span><span class="nf">now</span><span class="p">.</span><span class="nf">to_i</span><span class="p">.</span><span class="nf">to_s</span>
-<span class="n">signature</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="p">.</span><span class="nf">signature</span><span class="p">(</span><span class="nb">id</span><span class="p">:,</span> <span class="n">timestamp</span><span class="p">:,</span> <span class="n">body</span><span class="p">:,</span> <span class="n">secret</span><span class="p">:)</span>
+<span class="n">headers</span> <span class="o">=</span> <span class="no">Sweego</span><span class="o">::</span><span class="no">Webhook</span><span class="p">.</span><span class="nf">signed_headers</span><span class="p">(</span><span class="n">body</span><span class="p">:,</span> <span class="n">secret</span><span class="p">:)</span> <span class="c1"># webhook-id, webhook-timestamp and webhook-signature</span>
 
-<span class="c1"># Post body with the webhook-id, webhook-timestamp and webhook-signature headers,</span>
-<span class="c1"># and configure the endpoint with the same secret.</span></code></pre>
+<span class="c1"># Post body with these headers, and configure the endpoint with the same secret.</span></code></pre>
       </div>
     </section>
 
