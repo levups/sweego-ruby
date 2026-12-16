@@ -34,6 +34,15 @@ module Sweego
       OpenSSL::HMAC.base64digest("SHA256", decode_secret(secret), "#{id}.#{timestamp}.#{body}")
     end
 
+    # The three headers Sweego sends with this body, signed: for an app's tests, which post signed webhooks.
+    def self.signed_headers(body:, secret:, id: "msg_test", timestamp: Time.now.to_i)
+      {
+        ID_HEADER => id,
+        TIMESTAMP_HEADER => timestamp.to_s,
+        SIGNATURE_HEADER => signature(id:, timestamp:, body:, secret:)
+      }
+    end
+
     def self.fresh?(timestamp, now)
       (now.to_i - timestamp.to_i).abs <= TIMESTAMP_TOLERANCE_SECONDS
     end
@@ -72,7 +81,14 @@ module Sweego
     # One webhook: https://learn.sweego.io/docs/webhooks/payload
     Event = Data.define(:type, :swg_uid, :idempotency_key, :recipient, :occurred_at, :payload) do
       def self.parse(body)
-        payload = JSON.parse(body)
+        from_payload(JSON.parse(body))
+      rescue JSON::ParserError, ArgumentError, TypeError => exception
+        # json quotes raw body bytes as UTF-8 without checking them.
+        raise InvalidPayloadError, "Not a Sweego event: #{exception.message.scrub}"
+      end
+
+      # The Hash JSON.parse gives (string keys): a job that received an event's `payload` rebuilds the event.
+      def self.from_payload(payload)
         raise InvalidPayloadError, "A Sweego event is a JSON object with an event_type" unless event?(payload)
 
         new(
@@ -84,8 +100,7 @@ module Sweego
           occurred_at: parse_timestamp(payload["timestamp"]),
           payload:
         )
-      rescue JSON::ParserError, ArgumentError, TypeError => exception
-        # json quotes raw body bytes as UTF-8 without checking them.
+      rescue ArgumentError, TypeError => exception
         raise InvalidPayloadError, "Not a Sweego event: #{exception.message.scrub}"
       end
 

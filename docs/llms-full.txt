@@ -24,7 +24,7 @@ Read https://levups.github.io/sweego-ruby/llms-full.txt first. If this is a Rail
 - Add gem "sweego" to the Gemfile and run bundle install.
 - Read the API key from SWEEGO_API_KEY or the app's encrypted secrets. Never write it in the code.
 - Send with Sweego::Client, or with Sweego::Mail::DeliveryMethod if the app builds Mail::Message objects.
-- Retry Sweego::TransientError only. A send that timed out may have gone out: say where a retry could send an email twice.
+- Retry Sweego::TransientError only; discard and report Sweego::FinalError. A send that timed out may have gone out: say where a retry could send an email twice.
 - If the app receives Sweego webhooks, verify them with Sweego::Webhook.verify! on the raw request body and skip an event whose idempotency_key was already handled.
 - In tests, stub https://api.sweego.io with WebMock. Never call the live API.
 
@@ -117,7 +117,8 @@ What Sweego cannot send raises `Sweego::InvalidMessageError` before anything is 
 | `Sweego::InvalidMessageError` | the message breaks a Sweego limit, caught before sending | no |
 | `Sweego::UnreadableAnswerError` | Sweego accepted the send, but its answer cannot be read | no: the email went out |
 
-The first three include `Sweego::TransientError`. Every API error carries `status` and `body`. A send that
+The first three include `Sweego::TransientError`, the last three `Sweego::FinalError`: sending again cannot help, so
+give up on them and report them. Every API error carries `status` and `body`. A send that
 timed out may still have gone out, and Sweego takes no idempotency key: retrying it can send the email twice.
 
 ## Webhooks
@@ -142,8 +143,10 @@ A signed body that is not a JSON object with an `event_type`, or whose `timestam
 (Sweego's are 48), raises `ArgumentError`: a configuration error, not a bad request. Every secret of the list is
 checked on each request, so a bad one fails even when another one matches.
 
-In tests, `Sweego::Webhook.signature(id:, timestamp:, body:, secret:)` returns the signature Sweego would send, to
-post a signed webhook to your app.
+A job handed an event's `payload` rebuilds the event with `Sweego::Webhook::Event.from_payload(payload)`.
+
+In tests, `Sweego::Webhook.signed_headers(body:, secret:)` returns the three headers Sweego would send with that body,
+to post a signed webhook to your app; `Sweego::Webhook.signature(id:, timestamp:, body:, secret:)` the signature alone.
 
 ## Development
 
@@ -377,7 +380,7 @@ Every error inherits from `Sweego::Error`. Those that come from an answer of the
 | `InvalidMessageError` | The gem found, before sending, a message Sweego cannot take: no To recipient, several From or Reply-To addresses, a part that is neither text, HTML nor an attachment, two text or two HTML parts, an address Mail cannot parse, an SMTP envelope that differs from To, Cc and Bcc, a sixth `X-` header or one set twice with different values, one of Sweego's SMTP headers such as `X-Swg-Dry-Run` without its matching option (set the option; next to it, the header is left out), `X-List-Unsubscribe`, two different `List-Unsubscribe` headers, `List-Unsubscribe` or `List-Unsubscribe-Post` next to the option, a `sweego-options` header (use the setter), a line break in the subject, a name, a filename or a header value, a payload JSON cannot hold, such as text that is not UTF-8. **Fix the message.** |
 | `UnreadableAnswerError` | Sweego answered 2xx, so it accepted the email, but its answer cannot be read. **Don't send it again**: the email went out, and a retry would send it twice. Check Sweego's logs. |
 
-The first three include `Sweego::TransientError`: rescue that module to catch every error worth a retry, and nothing else.
+The first three include `Sweego::TransientError`: rescue that module to catch every error worth a retry, and nothing else. The last three include `Sweego::FinalError`: sending again cannot help, so give up on them, and report them, since the email may be lost.
 
 ### Retries
 
@@ -386,11 +389,7 @@ The gem never retries on its own: whether and when to send again is your app's c
 ```ruby
 class ShippingNoticeJob < ApplicationJob
   retry_on Sweego::TransientError, wait: :polynomially_longer, attempts: 10
-  discard_on(
-    Sweego::InvalidRequestError,
-    Sweego::InvalidMessageError,
-    Sweego::UnreadableAnswerError # Sweego accepted it: a retry would send it twice
-  ) do |job, exception|
+  discard_on Sweego::FinalError do |job, exception|
     Rails.error.report(exception, handled: true) # a discarded email may be lost: make it visible
   end
 
@@ -457,6 +456,7 @@ event = Sweego::Webhook.verify!(
 - `headers` is anything that answers `[]` with the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers: Rails' `request.headers`, or a Hash with those three keys.
 - A wrong signature, or a timestamp more than five minutes from your clock, raises `Sweego::Webhook::InvalidSignatureError`: answer 401. The time window stops an old request, captured and posted again, from passing.
 - A signed body that is not a JSON object with an `event_type`, or whose `timestamp` is not a date string, raises `Sweego::Webhook::InvalidPayloadError`: answer 400.
+- A job handed an event's `payload`, through Active Job for instance, rebuilds the event with `Sweego::Webhook::Event.from_payload(payload)`, which raises the same error on a Hash that is not an event.
 - Each Sweego webhook has its own secret. If several post to the same URL (one per domain, say), pass all their secrets: a request signed with any of them passes.
 - A missing secret, or one that is not base64 or decodes to fewer than 32 bytes (Sweego's are 48), raises `ArgumentError`: a configuration mistake shows at once instead of letting every request through. Every secret of the list is checked on each request, so a bad one fails even when an earlier one matches.
 
@@ -585,17 +585,14 @@ To test what your app does when Sweego fails, return the status you want: `to_re
 
 With the mail gem, tests usually swap the delivery method for the mail gem's own: `Mail.defaults { delivery_method :test }`, then read `Mail::TestMailer.deliveries`. Keep one WebMock test with `Sweego::Mail::DeliveryMethod` to cover the real path.
 
-To test your webhook endpoint, sign a body with a test secret: `Sweego::Webhook.signature` returns the signature Sweego would send.
+To test your webhook endpoint, sign a body with a test secret: `Sweego::Webhook.signed_headers` returns the three headers Sweego would send with it, and `Sweego::Webhook.signature` the signature alone.
 
 ```ruby
 secret = ["a webhook secret, as long as Sweego's own ones"].pack("m0") # base64, as Sweego gives secrets
 body = JSON.generate(event_type: "hard_bounce", swg_uid: "02-1", idempotency_key: "k-1", recipient: "alice@example.com")
-id = "msg_1"
-timestamp = Time.now.to_i.to_s
-signature = Sweego::Webhook.signature(id:, timestamp:, body:, secret:)
+headers = Sweego::Webhook.signed_headers(body:, secret:) # webhook-id, webhook-timestamp and webhook-signature
 
-# Post body with the webhook-id, webhook-timestamp and webhook-signature headers,
-# and configure the endpoint with the same secret.
+# Post body with these headers, and configure the endpoint with the same secret.
 ```
 
 ### What is not verified yet
