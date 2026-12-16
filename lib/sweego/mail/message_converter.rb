@@ -58,7 +58,7 @@ module Sweego
       private
 
       def addresses
-        {
+        @addresses ||= {
           "from" => contacts(:from).first,
           "recipients" => contacts(:to),
           "cc" => contacts(:cc),
@@ -118,7 +118,11 @@ module Sweego
       end
 
       def body_types
-        @body_types ||= body_parts.map { |part| part.mime_type || "text/plain" }
+        @body_types ||= body_parts.map { |part| body_type(part) }
+      end
+
+      def body_type(part)
+        part.mime_type || "text/plain"
       end
 
       # An interceptor may redirect mail through the envelope alone, which the SMTP delivery methods honour.
@@ -138,18 +142,23 @@ module Sweego
 
       # Mail's SMTP encoding would escape a CR or LF; the API takes the value as it is.
       def line_break_in_headers?
-        names = ADDRESS_HEADERS.flat_map { |field_name| contacts(field_name).filter_map { |contact| contact["name"] } }
+        display_names = addresses.values.flatten.filter_map { |contact| contact&.fetch("name", nil) }
         filenames = own_attachments.map(&:filename)
-        [@message.subject, *headers.values, *names, *filenames].any? { |value| value.to_s.match?(/[\r\n]/) }
+        [@message.subject, *headers.values, *display_names, *filenames].any? { |value| value.to_s.match?(/[\r\n]/) }
       end
 
       def body_parts
         return [@message] unless @message.multipart?
 
-        @message.all_parts.reject { |part| part.multipart? || part.attachment? }
+        @body_parts ||= @message.all_parts.reject { |part| part.multipart? || part.attachment? }
       end
 
       def contacts(field_name)
+        @contacts_by_field ||= {}
+        @contacts_by_field[field_name] ||= read_contacts(field_name)
+      end
+
+      def read_contacts(field_name)
         field = @message[field_name]
         return [] unless field
 
@@ -167,9 +176,7 @@ module Sweego
 
       # From the parts as they are: Mail's html_part and text_part remember a part an interceptor since replaced.
       def html_body
-        return @html_body if defined?(@html_body)
-
-        @html_body = body_of_type("text/html")
+        body_of_type("text/html")
       end
 
       def text_body
@@ -177,7 +184,7 @@ module Sweego
       end
 
       def body_of_type(mime_type)
-        body_parts.find { |part| (part.mime_type || "text/plain") == mime_type }&.decoded
+        body_parts.find { |part| body_type(part) == mime_type }&.decoded
       end
 
       def headers
@@ -238,17 +245,13 @@ module Sweego
 
       # An attachment the HTML shows through cid: is inline, whatever its Content-Disposition says.
       def shown_in_html?(attachment)
-        attachment.inline? || (attachment.has_content_id? && unescaped_html.match?(cid_reference(attachment)))
+        attachment.inline? || (attachment.has_content_id? && referenced_cids.include?(attachment.cid.downcase))
       end
 
-      # A mail client reads the attribute, so ERB's &#39; is an apostrophe.
-      def unescaped_html
-        @unescaped_html ||= CGI.unescapeHTML(html_body.to_s)
-      end
-
-      # URL schemes ignore case, and the whole id must match: cid:logo@x is not cid:logo@x.dark.
-      def cid_reference(attachment)
-        /cid:#{Regexp.escape(attachment.cid)}(?![^"'\s>])/i
+      # URL schemes ignore case, and the whole id must match: cid:logo@x is not cid:logo@x.dark. A mail client reads
+      # the attribute, so ERB's &#39; is an apostrophe.
+      def referenced_cids
+        @referenced_cids ||= html_body.to_s.scan(/cid:([^"'\s>]+)/i).to_set { |(cid)| CGI.unescapeHTML(cid).downcase }
       end
 
       def sweego_fields
