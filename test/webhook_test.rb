@@ -111,6 +111,10 @@ class WebhookTest < Minitest::Test
     assert_equal event, Sweego::Webhook::Event.from_payload(event.payload)
   end
 
+  def test_refuses_a_body_that_is_not_text
+    assert_raises(Sweego::Webhook::InvalidPayloadError) { Sweego::Webhook::Event.parse(nil) }
+  end
+
   def test_refuses_a_payload_that_is_not_an_event
     [[], {}, {event_type: "delivered"}, nil, {"event_type" => "delivered", "timestamp" => "yesterday"}].each do |payload|
       assert_raises(Sweego::Webhook::InvalidPayloadError) { Sweego::Webhook::Event.from_payload(payload) }

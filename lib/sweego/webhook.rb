@@ -82,7 +82,7 @@ module Sweego
     Event = Data.define(:type, :swg_uid, :idempotency_key, :recipient, :occurred_at, :payload) do
       def self.parse(body)
         from_payload(JSON.parse(body))
-      rescue JSON::ParserError => exception
+      rescue JSON::ParserError, ArgumentError, TypeError => exception
         # json quotes raw body bytes as UTF-8 without checking them.
         raise InvalidPayloadError, "Not a Sweego event: #{exception.message.scrub}"
       end
