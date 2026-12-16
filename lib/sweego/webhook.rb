@@ -23,9 +23,7 @@ module Sweego
     # `secrets`: the secret of each webhook that may post here, base64 as Sweego gives it.
     def self.verify!(headers:, body:, secrets:, now: Time.now)
       keys = decode_secrets(secrets)
-      timestamp = headers[TIMESTAMP_HEADER]
-      raise InvalidSignatureError, "Sweego webhook without a #{TIMESTAMP_HEADER} header" if timestamp.to_s.empty?
-      raise InvalidSignatureError, "Sweego webhook too old or from the future" unless fresh?(timestamp, now)
+      raise InvalidSignatureError, "Sweego webhook too old or from the future" unless fresh?(headers[TIMESTAMP_HEADER], now)
       raise InvalidSignatureError, "Sweego webhook signature mismatch" unless signed?(headers, body, keys)
 
       Event.parse(body)
@@ -97,7 +95,7 @@ module Sweego
         return if timestamp.nil?
 
         time = Time.iso8601(timestamp)
-        time if timestamp.match?(/(Z|[+-]\d\d:?\d\d)\z/i)
+        time if Date._iso8601(timestamp).key?(:offset)
       end
       private_class_method :event?, :parse_timestamp
 

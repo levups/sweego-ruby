@@ -107,7 +107,7 @@ module Sweego
 
     # Net::HTTP reads bodies as BINARY: an accented error message would break the text it is put in.
     def utf8(body)
-      body.to_s.dup.force_encoding(Encoding::UTF_8).scrub
+      String.new(body.to_s, encoding: Encoding::UTF_8).scrub
     end
 
     def accepted_send(body)

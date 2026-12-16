@@ -259,7 +259,8 @@ class MessageConverterTest < Minitest::Test
   def test_an_attachment_the_html_shows_is_inline
     message = build_message { body "Hi" }
     message.attachments["logo.png"] = "PNG"
-    message.html_part = Mail::Part.new(content_type: "text/html; charset=UTF-8", body: %(<img src="#{message.attachments["logo.png"].url}">))
+    html = %(<img src="#{message.attachments["logo.png"].url}">)
+    message.html_part = Mail::Part.new(content_type: "text/html; charset=UTF-8", body: html)
 
     logo = convert(message)["attachments"].first
 
