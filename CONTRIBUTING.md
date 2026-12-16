@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. sweego is maintained by Level UP Solutions, two developers who use it in production
+Thank you for helping. Sweego is maintained by Level UP Solutions, two developers who use it in production
 every day: small, focused pull requests get reviewed fastest.
 
 ## Before you start
