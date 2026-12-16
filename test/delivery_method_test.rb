@@ -48,6 +48,14 @@ class DeliveryMethodTest < Minitest::Test
     assert_requested stub
   end
 
+  def test_reads_return_response_with_a_string_key
+    stub_send
+    message = build_message
+    message.delivery_method(Sweego::Mail::DeliveryMethod, "api_key" => "key", "return_response" => true)
+
+    assert_equal "t-1", message.deliver!.transaction_id
+  end
+
   def test_a_failed_send_leaves_no_earlier_delivery_behind
     stub_send
     message = build_message

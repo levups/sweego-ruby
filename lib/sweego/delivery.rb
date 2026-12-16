@@ -7,6 +7,7 @@ module Sweego
     def self.from_response(body)
       new(
         transaction_id: body["transaction_id"],
+        # Sweego documents an object; anything else would break code that iterates it after the email went out.
         swg_uids: Hash.try_convert(body["swg_uids"]) || {},
         credit_left: body["credit_left"]
       )

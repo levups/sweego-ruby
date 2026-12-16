@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "cgi/escape"
+
 module Sweego
   module Mail
     # Turns a Mail::Message into the body of POST /send.
@@ -28,7 +30,8 @@ module Sweego
         "x-swg-dis-t-o" => :track_opens,
         "x-campaign-id" => :campaign_id,
         "x-campaign-tags" => :campaign_tags,
-        "x-campaign-type" => :campaign_type
+        "x-campaign-type" => :campaign_type,
+        "expires" => :expires
       }.freeze
       CUSTOM_HEADERS_LIMIT = 5
       ADDRESS_HEADERS = ["from", "to", "cc", "bcc", "reply-to"].freeze
@@ -73,13 +76,15 @@ module Sweego
         refuse "Sweego cannot send #{unsendable_types.join(", ")} parts" if unsendable_types.any?
         refuse "Sweego takes one text part and one HTML part, this message has #{repeated_types.join(", ")}" if
           repeated_types.any?
-        refuse "Set List-Unsubscribe as a header or as the list_unsubscribe option, not both" if
-          !blank_field?(fields["list-unsub"]) && unprefixed_headers.key?("List-Unsubscribe")
+        refuse "Set List-Unsubscribe as headers or as the list_unsubscribe option, not both" if
+          !blank_field?(fields["list-unsub"]) && unprefixed_headers.any?
         refuse "Sweego's API ignores its SMTP headers: set the #{missing_options.join(", ")} options instead" if
           missing_options.any?
         refuse "X-List-Unsubscribe would reach Sweego as List-Unsubscribe: drop the X- prefix" if
           prefixed_unsubscribe_header?
-        refuse "A subject or header value holds a line break" if line_break_in_headers?
+        refuse "A subject, name, filename or header value holds a line break" if line_break_in_headers?
+        refuse "sweego_options is set with message.sweego_options =, not as a header" if
+          fields_by_name.key?("sweego-options")
       end
 
       # Header names are case-insensitive. Mail keeps every field set, so one name can hold several: assigning a bad
@@ -123,7 +128,8 @@ module Sweego
 
       # An SMTP header next to its option is left out: sweego-rails' migration guide keeps both for a while.
       def missing_options
-        OPTION_BY_SMTP_HEADER.slice(*fields_by_name.keys).values - @message.sweego_options.keys
+        given_options = @message.sweego_options.reject { |_option, value| blank_field?(value) }.keys
+        OPTION_BY_SMTP_HEADER.slice(*fields_by_name.keys).values - given_options
       end
 
       def prefixed_unsubscribe_header?
@@ -132,7 +138,9 @@ module Sweego
 
       # Mail's SMTP encoding would escape a CR or LF; the API takes the value as it is.
       def line_break_in_headers?
-        [@message.subject, *headers.values].any? { |value| value.to_s.match?(/[\r\n]/) }
+        names = ADDRESS_HEADERS.flat_map { |field_name| contacts(field_name).filter_map { |contact| contact["name"] } }
+        filenames = own_attachments.map(&:filename)
+        [@message.subject, *headers.values, *names, *filenames].any? { |value| value.to_s.match?(/[\r\n]/) }
       end
 
       def body_parts
@@ -149,27 +157,27 @@ module Sweego
       end
 
       def contact(address)
-        {"email" => address.address, "name" => address.name}.compact
+        # name reads the comment form, john@example.com (John), but strips the parentheses of "(Shop) Support (FR)".
+        {"email" => address.address, "name" => address.display_name || address.name}.compact
       end
 
       def bodies
         {"message-html" => html_body, "message-txt" => text_body}
       end
 
+      # From the parts as they are: Mail's html_part and text_part remember a part an interceptor since replaced.
       def html_body
         return @html_body if defined?(@html_body)
 
-        @html_body = @message.multipart? ? @message.html_part&.decoded : single_html_body
-      end
-
-      def single_html_body
-        @message.decoded if @message.mime_type == "text/html"
+        @html_body = body_of_type("text/html")
       end
 
       def text_body
-        return @message.text_part&.decoded if @message.multipart?
+        body_of_type("text/plain")
+      end
 
-        @message.decoded unless @message.mime_type == "text/html"
+      def body_of_type(mime_type)
+        body_parts.find { |part| (part.mime_type || "text/plain") == mime_type }&.decoded
       end
 
       def headers
@@ -179,7 +187,7 @@ module Sweego
       def prefixed_headers
         custom_fields = fields_by_name.select { |name, _fields| custom_header?(name) }.values
         raise_on_too_many_headers(custom_fields.size)
-        first_value_by_name(custom_fields) { |name| name.sub(/\AX-/i, "") }
+        first_value_by_name(custom_fields).transform_keys { |name| name.sub(/\AX-/i, "") }
       end
 
       def custom_header?(name)
@@ -188,22 +196,22 @@ module Sweego
 
       # Sent under their own spelling, whatever the message's.
       def unprefixed_headers
-        @unprefixed_headers ||= first_value_by_name(unprefixed_fields) do |name|
-          UNPREFIXED_HEADER_BY_DOWNCASED_NAME[name.downcase]
-        end
+        @unprefixed_headers ||= first_value_by_name(unprefixed_fields)
+          .transform_keys { |name| UNPREFIXED_HEADER_BY_DOWNCASED_NAME[name.downcase] }
       end
 
       def unprefixed_fields
         fields_by_name.slice(*UNPREFIXED_HEADER_BY_DOWNCASED_NAME.keys).values
       end
 
-      # A header set twice must agree, since Sweego takes one value per name.
+      # A header set twice must agree, since Sweego takes one value per name. Decoded values: a header parsed from
+      # text keeps its =?UTF-8?Q?...?= words, an assigned copy does not.
       def first_value_by_name(same_name_fields)
-        conflicting = same_name_fields.select { |fields| fields.uniq(&:value).size > 1 }
+        conflicting = same_name_fields.select { |fields| fields.uniq(&:to_s).size > 1 }
         refuse "#{conflicting.map { |fields| fields.first.name }.join(", ")} set twice with different values" if
           conflicting.any?
 
-        same_name_fields.to_h { |fields| [yield(fields.first.name), fields.first.value] }
+        same_name_fields.to_h { |fields| [fields.first.name, fields.first.to_s] }
       end
 
       def raise_on_too_many_headers(prefixed_count)
@@ -214,8 +222,11 @@ module Sweego
 
       # The message's own parts: Mail's attachments list also opens attached emails and lists theirs.
       def attachments
-        own_attachments = @message.all_parts.select(&:attachment?)
         own_attachments.map { |attachment| attachment_payload(attachment) }
+      end
+
+      def own_attachments
+        @own_attachments ||= @message.all_parts.select(&:attachment?)
       end
 
       def attachment_payload(attachment)
@@ -227,12 +238,17 @@ module Sweego
 
       # An attachment the HTML shows through cid: is inline, whatever its Content-Disposition says.
       def shown_in_html?(attachment)
-        attachment.inline? || (attachment.has_content_id? && referenced_cids.include?(attachment.cid.downcase))
+        attachment.inline? || (attachment.has_content_id? && unescaped_html.match?(cid_reference(attachment)))
+      end
+
+      # A mail client reads the attribute, so ERB's &#39; is an apostrophe.
+      def unescaped_html
+        @unescaped_html ||= CGI.unescapeHTML(html_body.to_s)
       end
 
       # URL schemes ignore case, and the whole id must match: cid:logo@x is not cid:logo@x.dark.
-      def referenced_cids
-        @referenced_cids ||= html_body.to_s.scan(/cid:([^"'\s>)]+)/i).to_set { |(cid)| cid.downcase }
+      def cid_reference(attachment)
+        /cid:#{Regexp.escape(attachment.cid)}(?![^"'\s>])/i
       end
 
       def sweego_fields

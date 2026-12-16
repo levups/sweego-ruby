@@ -96,10 +96,12 @@ What Sweego cannot send raises `Sweego::InvalidMessageError` before anything is 
   HTML part;
 - a sixth `X-` header, or the same `X-` header twice with different values;
 - Sweego's SMTP headers (`X-Swg-Dry-Run`, `X-Swg-Dis-T-O`, `X-Campaign-Id`, `X-Campaign-Tags`,
-  `X-Campaign-Type`) without their matching option: the API ignores them. Next to the option, they are left out;
-- `X-List-Unsubscribe`, which would reach Sweego as `List-Unsubscribe`, two different `List-Unsubscribe`, or one
-  set both as a header and as the `list_unsubscribe` option;
-- a line break in the subject or in a header value;
+  `X-Campaign-Type`, `Expires`) without their matching option, or next to a blank one: the API ignores them. Next to
+  the option, they are left out;
+- `X-List-Unsubscribe`, which would reach Sweego as `List-Unsubscribe`, two different `List-Unsubscribe`, or
+  `List-Unsubscribe` or `List-Unsubscribe-Post` next to the `list_unsubscribe` option;
+- a `sweego-options` header, as `Mail.new(sweego_options: ...)` or `mail(sweego_options: ...)` set: use the setter;
+- a line break in the subject, a display name, an attachment's filename or a header value;
 - text that is not UTF-8.
 
 ## Errors

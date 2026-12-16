@@ -85,7 +85,8 @@ module Sweego
           payload:
         )
       rescue JSON::ParserError, ArgumentError, TypeError => exception
-        raise InvalidPayloadError, "Not a Sweego event: #{exception.message}"
+        # json quotes raw body bytes as UTF-8 without checking them.
+        raise InvalidPayloadError, "Not a Sweego event: #{exception.message.scrub}"
       end
 
       def self.event?(payload)
