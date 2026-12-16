@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-16
+
+Three helpers that spare apps a hand-written list of errors and a JSON round trip.
+
+**New**
+
+- `Sweego::FinalError`, included by `InvalidRequestError`, `InvalidMessageError` and `UnreadableAnswerError`: the errors sending again cannot help, so `discard_on Sweego::FinalError` replaces the list, as `retry_on Sweego::TransientError` does for retries.
+- `Sweego::Webhook::Event.from_payload(hash)` rebuilds an event from its `payload`, for a job handed it; it raises `InvalidPayloadError` like `parse`.
+- `Sweego::Webhook.signed_headers(body:, secret:)` returns the three headers Sweego sends with a body, signed, for tests that post webhooks.
+
 ## [0.1.1] — 2026-12-16
 
 Four rounds of review: nothing Sweego accepted is sent twice, and a message the API would lose, misdirect or mangle is refused before the request instead of going out wrong.
@@ -33,6 +43,7 @@ The first version: send email through the Sweego API from plain Ruby or the mail
 - A message Sweego could not send as it is (no To, two Reply-To, a calendar part, six X- headers) is refused before the request, with a message that says why.
 - `Sweego::Webhook.verify!` checks a webhook's signature against one or several secrets, refuses a replayed one, and returns the event with predicates such as `hard_bounce?`, `complaint?` and `unsubscribed?`.
 
-[Unreleased]: https://github.com/levups/sweego-ruby/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/levups/sweego-ruby/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/levups/sweego-ruby/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/levups/sweego-ruby/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/levups/sweego-ruby/releases/tag/v0.1.0
