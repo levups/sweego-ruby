@@ -13,13 +13,14 @@ module Sweego
 
       def deliver!(message)
         message.ready_to_send!
+        message.sweego_delivery = nil
         message.sweego_delivery = client.send_email(MessageConverter.call(message))
       end
 
       private
 
       def client
-        Client.new(**settings.slice(:api_key, :base_url).compact)
+        Client.new(**settings.transform_keys(&:to_sym).slice(:api_key, :base_url).compact)
       end
     end
   end

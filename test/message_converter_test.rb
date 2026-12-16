@@ -207,8 +207,8 @@ class MessageConverterTest < Minitest::Test
 
   def test_header_names_are_case_insensitive
     message = build_message { body "Hi" }
-    message.header["X-Campaign-Id"] = "a"
-    message.header["x-campaign-id"] = "b"
+    message.header["X-Order-Ref"] = "a"
+    message.header["x-order-ref"] = "b"
     assert_raises(Sweego::InvalidMessageError) { convert(message) }
 
     message = build_message { body "Hi" }
@@ -286,6 +286,76 @@ class MessageConverterTest < Minitest::Test
     assert_equal "spring", convert(message)["campaign-id"]
     message.sweego_options = nil
     refute convert(message).key?("campaign-id")
+  end
+
+  def test_refuses_unreadable_addresses_whatever_their_encoding
+    message = build_message { body "Hi" }
+    message.to = "QA Team <qa@example.com"
+    error = assert_raises(Sweego::InvalidMessageError) { convert(message) }
+    assert_includes error.message, "QA Team"
+
+    message = build_message { body "Hi" }
+    message.header["Reply-To"] = (+"Ren\xE9 <rene@example.com").force_encoding(Encoding::BINARY)
+    message.header["Cc"] = "Zoé <zoe@example.com"
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_leaves_out_an_smtp_header_whose_option_is_set
+    message = build_message { body "Hi" }
+    message.header["X-Campaign-Id"] = "spring"
+    message.sweego_options = {campaign_id: "spring"}
+
+    payload = convert(message)
+
+    assert_equal "spring", payload["campaign-id"]
+    refute payload.key?("headers")
+  end
+
+  def test_refuses_a_prefixed_list_unsubscribe
+    message = build_message { body "Hi" }
+    message.header["X-List-Unsubscribe"] = "<mailto:unsubscribe@example.com>"
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_refuses_two_different_list_unsubscribe_headers
+    message = build_message { body "Hi" }
+    message.header["List-Unsubscribe"] = "<mailto:newsletter@example.com>"
+    message.header["List-Unsubscribe"] = "<https://example.com/unsubscribe/42>"
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_refuses_a_line_break_in_the_subject_or_a_header
+    with_subject = build_message { body "Hi" }
+    with_subject.subject = "Hello\r\nBcc: evil@example.com"
+    with_header = build_message { body "Hi" }
+    with_header.header["X-Order-Ref"] = "42\nBcc: evil@example.com"
+
+    [with_subject, with_header].each do |message|
+      assert_raises(Sweego::InvalidMessageError) { convert(message) }
+    end
+  end
+
+  def test_keeps_a_name_written_as_a_comment
+    message = build_message do
+      from "john@example.com (John Doe)"
+      body "Hi"
+    end
+
+    assert_equal "John Doe", convert(message).dig("from", "name")
+  end
+
+  def test_an_html_reference_matches_the_whole_content_id_in_any_case
+    message = build_message { body "Hi" }
+    message.attachments["light.png"] = {content: "PNG", content_id: "<logo@x>"}
+    message.attachments["dark.png"] = {content: "PNG", content_id: "<logo@x.dark>"}
+    message.html_part = Mail::Part.new(content_type: "text/html; charset=UTF-8", body: %(<img src="CID:logo@x.dark">))
+
+    light, dark = convert(message)["attachments"]
+
+    refute light.key?("content_id")
+    assert_equal "logo@x.dark", dark["content_id"]
   end
 
   def test_expires_is_a_string_sweego_reads

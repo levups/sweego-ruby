@@ -96,7 +96,9 @@ What Sweego cannot send raises `Sweego::InvalidMessageError` before anything is 
   HTML part;
 - a sixth `X-` header, or the same `X-` header twice with different values;
 - Sweego's SMTP headers (`X-Swg-Dry-Run`, `X-Swg-Dis-T-O`, `X-Campaign-Id`, `X-Campaign-Tags`,
-  `X-Campaign-Type`): the API ignores them, set the matching option;
+  `X-Campaign-Type`) without their matching option: the API ignores them. Next to the option, they are left out;
+- `X-List-Unsubscribe`, which would reach Sweego as `List-Unsubscribe`, or two different `List-Unsubscribe`;
+- a line break in the subject or in a header value;
 - `List-Unsubscribe` set both as a header and as the `list_unsubscribe` option;
 - text that is not UTF-8.
 
@@ -298,10 +300,10 @@ Some messages cannot go through Sweego's API, and raise `Sweego::InvalidMessageE
 | Setting | What it does |
 | --- | --- |
 | `api_key` | The API key. Left out or `nil`, the client reads `SWEEGO_API_KEY`. |
-| `base_url` | Another origin for the API, `https://api.sweego.io` by default: a scheme, a host and an optional port, without a path, or `ArgumentError`. |
+| `base_url` | Another origin for the API, `https://api.sweego.io` by default: `http` or `https`, a host and an optional port, with no path, user, query or fragment, or `ArgumentError`. Settings with String keys, as from a YAML file, work too. |
 | `return_response: true` | The mail gem's own setting, not Sweego's: `message.deliver!` then returns the delivery instead of the message, as it does with the SMTP response. |
 
-After delivery, `message.sweego_delivery` holds what Sweego answered, with or without `return_response`: the same object as [`send_email`](https://levups.github.io/sweego-ruby/guide.html#sending) returns.
+After delivery, `message.sweego_delivery` holds what Sweego answered, with or without `return_response`: the same object as [`send_email`](https://levups.github.io/sweego-ruby/guide.html#sending) returns. It is `nil` after a send that failed.
 
 ### Sweego options
 
@@ -370,7 +372,7 @@ Every error inherits from `Sweego::Error`. Those that come from an answer of the
 | `AuthenticationError` | 401: the API key is missing, wrong or revoked. **Fix the key.** Every send fails until then. |
 | `ForbiddenError` | 403: Sweego restricted the account. **Contact Sweego.** Every send fails until they lift it. |
 | `InvalidRequestError` | 400, 404, 409, 413, 422: Sweego refused the message. **Read `body`, fix the message.** Sending it again as it is fails again. |
-| `InvalidMessageError` | The gem found, before sending, a message Sweego cannot take: no To recipient, several From or Reply-To addresses, a part that is neither text, HTML nor an attachment, two text or two HTML parts, an address Mail cannot parse, an SMTP envelope that differs from To, Cc and Bcc, a sixth `X-` header or one set twice with different values, one of Sweego's SMTP headers such as `X-Swg-Dry-Run` (set the matching option instead), `List-Unsubscribe` set both as a header and as an option, text that is not UTF-8. **Fix the message.** |
+| `InvalidMessageError` | The gem found, before sending, a message Sweego cannot take: no To recipient, several From or Reply-To addresses, a part that is neither text, HTML nor an attachment, two text or two HTML parts, an address Mail cannot parse, an SMTP envelope that differs from To, Cc and Bcc, a sixth `X-` header or one set twice with different values, one of Sweego's SMTP headers such as `X-Swg-Dry-Run` without its matching option (set the option; next to it, the header is left out), `X-List-Unsubscribe`, two different `List-Unsubscribe` headers or one set both as a header and as an option, a line break in the subject or a header value, a payload JSON cannot hold, such as text that is not UTF-8. **Fix the message.** |
 | `UnreadableAnswerError` | Sweego answered 2xx, so it accepted the email, but its answer cannot be read. **Don't send it again**: the email went out, and a retry would send it twice. Check Sweego's logs. |
 
 The first three include `Sweego::TransientError`: rescue that module to catch every error worth a retry, and nothing else.
@@ -490,7 +492,7 @@ end
 | `type` | Sweego's `event_type`: `"delivered"`, `"hard_bounce"`, `"email_opened"`... |
 | `swg_uid` | The message the event is about, as `swg_uids` named it when you sent it. |
 | `idempotency_key` | The same on every redelivery of this event: the key to deduplicate on. |
-| `recipient` | The address the message went to. |
+| `recipient` | The address the message went to; for `email_inbound`, the first address of its `to` list. `nil` for SMS events, which carry `event["phone_number"]`. |
 | `occurred_at` | Sweego's `timestamp`, as a `Time`; `nil` when it carries no time zone, as in Sweego's SMS events. |
 | `event["field"]` | Any other field of the payload, such as `event["campaign_id"]` or `event["headers"]`. |
 
@@ -599,6 +601,7 @@ signature = Sweego::Webhook.signature(id:, timestamp:, body:, secret:)
 The gem follows [Sweego's documentation](https://learn.sweego.io), and its tests check it against that documentation, not against the live API. These points come from the documentation alone:
 
 - The keys of `swg_uids` in the answer to an email send: the documentation shows this answer for SMS only.
+- Whether `from` needs a `name`: Sweego's body tables mark it mandatory, and the gem sends none when the address has no display name.
 - That the API adds `X-` to each custom header, so names are sent without it.
 - The format of an inline image's `content_id`, and whether `/send` takes `disposition` and `expires`, which the documentation lists for bulk sends.
 

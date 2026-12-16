@@ -28,7 +28,7 @@ module Sweego
         "x-campaign-type" => :campaign_type
       }.freeze
       CUSTOM_HEADERS_LIMIT = 5
-      ADDRESS_FIELDS = [:from, :to, :cc, :bcc, :reply_to].freeze
+      ADDRESS_HEADERS = ["from", "to", "cc", "bcc", "reply-to"].freeze
       BODY_TYPES = ["text/plain", "text/html"].freeze
 
       def self.call(message)
@@ -62,7 +62,7 @@ module Sweego
       end
 
       def raise_on_what_sweego_cannot_send(fields)
-        refuse "#{unreadable_address_fields.join(", ")} not a list of addresses" if unreadable_address_fields.any?
+        refuse "#{unreadable_address_headers.join(", ")} not a list of addresses" if unreadable_address_headers.any?
         refuse "Sweego needs a To recipient" if contacts(:to).empty?
         refuse "Sweego takes one From address" if contacts(:from).size > 1
         refuse "Sweego takes one Reply-To address" if contacts(:reply_to).size > 1
@@ -72,16 +72,24 @@ module Sweego
           repeated_types.any?
         refuse "Set List-Unsubscribe as a header or as the list_unsubscribe option, not both" if
           !blank_field?(fields["list-unsub"]) && unprefixed_headers.key?("List-Unsubscribe")
-        refuse "Sweego's API ignores its SMTP headers: set the #{smtp_header_options.join(", ")} options instead" if
-          smtp_header_options.any?
+        refuse "Sweego's API ignores its SMTP headers: set the #{missing_options.join(", ")} options instead" if
+          missing_options.any?
+        refuse "X-List-Unsubscribe would reach Sweego as List-Unsubscribe: drop the X- prefix" if
+          prefixed_unsubscribe_header?
+        refuse "A subject or header value holds a line break" if line_break_in_headers?
       end
 
-      # Mail keeps a header it cannot parse as plain text, and records why.
-      def unreadable_address_fields
-        @unreadable_address_fields ||= ADDRESS_FIELDS.filter_map do |field_name|
-          field = @message[field_name]
-          "#{field.name} (#{field.value})" if field&.errors&.any?
+      # Mail keeps a header it cannot parse as plain text, and records why. Each field counts: assigning a bad
+      # address over a good one adds a second field, and @message[] would only show the first.
+      def unreadable_address_headers
+        @unreadable_address_headers ||= @message.header.fields.filter_map do |field|
+          "#{field.name} (#{utf8(field.value)})" if ADDRESS_HEADERS.include?(field.name.downcase) && field.errors.any?
         end
+      end
+
+      # A raw Latin-1 header stays BINARY: joined to a UTF-8 one, it would raise.
+      def utf8(text)
+        String.new(text.to_s, encoding: Encoding::UTF_8).scrub
       end
 
       def refuse(reason)
@@ -105,8 +113,19 @@ module Sweego
         @message.smtp_envelope_to.to_set != @message.destinations.to_set
       end
 
-      def smtp_header_options
-        @smtp_header_options ||= @message.header.fields.filter_map { |field| OPTION_BY_SMTP_HEADER[field.name.downcase] }
+      # An SMTP header next to its option is left out: sweego-rails' migration guide keeps both for a while.
+      def missing_options
+        smtp_header_options = @message.header.fields.filter_map { |field| OPTION_BY_SMTP_HEADER[field.name.downcase] }
+        smtp_header_options.uniq - @message.sweego_options.keys
+      end
+
+      def prefixed_unsubscribe_header?
+        @message.header.fields.any? { |field| UNPREFIXED_HEADERS.any? { |name| "X-#{name}".casecmp?(field.name) } }
+      end
+
+      # Mail's SMTP encoding would escape a CR or LF; the API takes the value as it is.
+      def line_break_in_headers?
+        [@message.subject, *headers.values].any? { |value| value.to_s.match?(/[\r\n]/) }
       end
 
       def body_parts
@@ -123,7 +142,7 @@ module Sweego
       end
 
       def contact(address)
-        {"email" => address.address, "name" => address.display_name}.compact
+        {"email" => address.address, "name" => address.name}.compact
       end
 
       def bodies
@@ -152,11 +171,15 @@ module Sweego
 
       # Header names are case-insensitive: X-Campaign-Id and x-campaign-id are the same header.
       def prefixed_headers
-        fields = @message.header.fields.select { |field| field.name.match?(/\AX-/i) }
+        fields = @message.header.fields.select { |field| custom_header?(field) }
         fields_by_name = fields.group_by { |field| field.name.downcase }.values
         raise_on_too_many_headers(fields_by_name.size)
         raise_on_conflicting_headers(fields_by_name)
         fields_by_name.to_h { |same_name| [same_name.first.name.sub(/\AX-/i, ""), same_name.first.value] }
+      end
+
+      def custom_header?(field)
+        field.name.match?(/\AX-/i) && !OPTION_BY_SMTP_HEADER.key?(field.name.downcase)
       end
 
       def raise_on_conflicting_headers(fields_by_name)
@@ -165,12 +188,21 @@ module Sweego
         refuse "#{names.join(", ")} set twice with different values" if names.any?
       end
 
-      # Sent under their own spelling, whatever the message's.
       def unprefixed_headers
-        @unprefixed_headers ||= @message.header.fields.filter_map do |field|
-          name = UNPREFIXED_HEADERS.find { |header_name| header_name.casecmp?(field.name) }
-          [name, field.value] if name
-        end.to_h
+        @unprefixed_headers ||= read_unprefixed_headers
+      end
+
+      # Sent under their own spelling, whatever the message's. Mail adds a second List-Unsubscribe rather than
+      # replacing the first, so a mailer default and an action's own can both be there.
+      def read_unprefixed_headers
+        fields = @message.header.fields.select { |field| unprefixed_name(field) }
+        fields_by_name = fields.group_by { |field| unprefixed_name(field) }
+        raise_on_conflicting_headers(fields_by_name.values)
+        fields_by_name.transform_values { |same_name| same_name.first.value }
+      end
+
+      def unprefixed_name(field)
+        UNPREFIXED_HEADERS.find { |name| name.casecmp?(field.name) }
       end
 
       def raise_on_too_many_headers(prefixed_count)
@@ -194,7 +226,12 @@ module Sweego
 
       # An attachment the HTML shows through cid: is inline, whatever its Content-Disposition says.
       def shown_in_html?(attachment)
-        attachment.inline? || (attachment.has_content_id? && html_body.to_s.include?("cid:#{attachment.cid}"))
+        attachment.inline? || (attachment.has_content_id? && html_body.to_s.match?(cid_reference(attachment)))
+      end
+
+      # URL schemes ignore case, and the whole id must match: cid:logo@x is not cid:logo@x.dark.
+      def cid_reference(attachment)
+        /cid:#{Regexp.escape(attachment.cid)}(?![^"'\s>)])/i
       end
 
       def sweego_fields
