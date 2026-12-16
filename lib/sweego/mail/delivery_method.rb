@@ -13,6 +13,7 @@ module Sweego
 
       def deliver!(message)
         message.ready_to_send!
+        # A failed send must not leave the previous delivery behind.
         message.sweego_delivery = nil
         message.sweego_delivery = client.send_email(MessageConverter.call(message))
       end

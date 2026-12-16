@@ -55,7 +55,7 @@ module Sweego
       raise ArgumentError, "base_url is not a URL: #{exception.message}"
     end
 
-    # Any other scheme would send the API key in clear text.
+    # Net::HTTP reads http and https only: another scheme, a typo such as htps:, would go out as plain HTTP.
     def origin?(uri)
       uri.is_a?(URI::HTTP) && uri.host && uri.path.delete_suffix("/").empty? &&
         [uri.userinfo, uri.query, uri.fragment].none?
@@ -73,7 +73,7 @@ module Sweego
 
     def json(payload)
       JSON.generate(payload)
-    rescue JSON::GeneratorError, JSON::NestingError => exception
+    rescue JSON::JSONError => exception
       raise InvalidMessageError, "The payload cannot be sent as JSON: #{exception.message}"
     end
 
