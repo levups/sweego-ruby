@@ -15,7 +15,7 @@ module Sweego
 
       # Checked here rather than at delivery: development and test rarely deliver through Sweego.
       def sweego_options=(options)
-        options = options.transform_keys(&:to_sym)
+        options = options.to_h.transform_keys(&:to_sym)
         raise_on_unknown_options(options.keys)
         raise_on_unreadable_expiry(options[:expires]) if options.key?(:expires)
 

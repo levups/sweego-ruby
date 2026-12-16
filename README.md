@@ -75,7 +75,7 @@ content id) become Sweego's fields. `sweego_options` takes:
 | `template_id`, `variables` | `template-id`, `variables`: the template replaces the message's bodies (a blank id keeps them) |
 | `list_unsubscribe` | `list-unsub` (`{method: "one-click", value: "<https://example.com/unsubscribe>"}`): replaces Sweego's own unsubscribe handling |
 | `track_opens` | `tracking_open` |
-| `expires` | `expires` (`"1 day"` or `"2026-08-20 16:31:00"`) |
+| `expires` | `expires`, a String (`"1 day"` or `"2026-08-20 16:31:00"`) |
 | `dry_run` | `dry-run`: Sweego checks the message without sending it |
 
 An unknown option raises `ArgumentError` as soon as it is set, not at delivery: a typo fails in tests and in
@@ -90,15 +90,21 @@ cannot be set through the API as far as Sweego's documentation tells: threading 
 What Sweego cannot send raises `Sweego::InvalidMessageError` before anything is sent:
 
 - a message without a To recipient (Cc or Bcc alone), or with more than one From or Reply-To address;
-- a part that is neither text, HTML nor an attachment, such as a `text/calendar` invitation;
+- an address header Mail cannot parse, such as `Bob <bob@example.com`;
+- an SMTP envelope (`smtp_envelope_to`) that differs from To, Cc and Bcc: Sweego sends to the headers;
+- a part that is neither text, HTML nor an attachment, such as a `text/calendar` invitation, or a second text or
+  HTML part;
 - a sixth `X-` header, or the same `X-` header twice with different values;
-- `List-Unsubscribe` set both as a header and as the `list_unsubscribe` option.
+- Sweego's SMTP headers (`X-Swg-Dry-Run`, `X-Swg-Dis-T-O`, `X-Campaign-Id`, `X-Campaign-Tags`,
+  `X-Campaign-Type`): the API ignores them, set the matching option;
+- `List-Unsubscribe` set both as a header and as the `list_unsubscribe` option;
+- text that is not UTF-8.
 
 ## Errors
 
 | Error | When | Send again? |
 | --- | --- | --- |
-| `Sweego::ConnectionError` | timeout, refused or reset connection, TLS, garbled answer | yes |
+| `Sweego::ConnectionError` | timeout, refused or reset connection, TLS, a proxy refusing to connect, an error answer too garbled to read | yes |
 | `Sweego::ServerError` | 5xx | yes |
 | `Sweego::RateLimitError` | 429 | yes |
 | `Sweego::AuthenticationError` | 401: wrong or revoked API key | after fixing the key |

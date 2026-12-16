@@ -19,7 +19,7 @@ module Sweego
       private
 
       def client
-        @client ||= Client.new(**settings.slice(:api_key, :base_url).compact)
+        Client.new(**settings.slice(:api_key, :base_url).compact)
       end
     end
   end

@@ -73,6 +73,21 @@ class WebhookTest < Minitest::Test
     end
   end
 
+  def test_a_bad_secret_fails_even_on_a_stale_webhook
+    assert_raises(ArgumentError) { verify(timestamp: NOW.to_i - 3600, secrets: ["not base64!"]) }
+  end
+
+  def test_refuses_a_webhook_without_a_timestamp
+    error = assert_raises(Sweego::Webhook::InvalidSignatureError) { verify(timestamp: nil) }
+    assert_includes error.message, "webhook-timestamp"
+  end
+
+  def test_an_offsetless_timestamp_gives_no_time_rather_than_the_servers_zone
+    event = Sweego::Webhook::Event.parse('{"event_type":"sms_sent","timestamp":"2024-09-02T16:03:05"}')
+
+    assert_nil event.occurred_at
+  end
+
   def test_refuses_a_signed_body_that_is_not_an_event
     ["[]", "{}", "not json", '{"event_type":"delivered","timestamp":"yesterday"}',
       '{"event_type":"delivered","timestamp":1734000000}'].each do |body|

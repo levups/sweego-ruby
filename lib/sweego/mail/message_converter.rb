@@ -18,7 +18,18 @@ module Sweego
 
       # Sweego prefixes every header it is given with X-, and takes 5 at most besides these two.
       # https://learn.sweego.io/docs/emails/headers/custom_headers
-      UNPREFIXED_HEADERS = ["list-unsubscribe", "list-unsubscribe-post"].freeze
+      UNPREFIXED_HEADER_BY_NAME = {
+        "list-unsubscribe" => "List-Unsubscribe",
+        "list-unsubscribe-post" => "List-Unsubscribe-Post"
+      }.freeze
+      # Sweego's SMTP relay acts on these; its API takes the matching option instead.
+      OPTION_BY_SMTP_HEADER = {
+        "x-swg-dry-run" => :dry_run,
+        "x-swg-dis-t-o" => :track_opens,
+        "x-campaign-id" => :campaign_id,
+        "x-campaign-tags" => :campaign_tags,
+        "x-campaign-type" => :campaign_type
+      }.freeze
       CUSTOM_HEADERS_LIMIT = 5
       BODY_TYPES = ["text/plain", "text/html"].freeze
 
@@ -52,14 +63,17 @@ module Sweego
         }
       end
 
-      # Sweego needs a To recipient, takes one From and one Reply-To, and no part but text, HTML and attachments.
       def raise_on_what_sweego_cannot_send(fields)
         refuse "Sweego needs a To recipient" if contacts(:to).empty?
         refuse "Sweego takes one From address" if contacts(:from).size > 1
         refuse "Sweego takes one Reply-To address" if contacts(:reply_to).size > 1
+        refuse "The SMTP envelope differs from To, Cc and Bcc, and Sweego sends to those" if redirected_envelope?
         refuse "Sweego cannot send #{unsendable_types.join(", ")} parts" if unsendable_types.any?
+        refuse "Sweego takes one text part and one HTML part, this message has #{repeated_types.join(", ")}" if
+          repeated_types.any?
         refuse "Set List-Unsubscribe as a header or as the list_unsubscribe option, not both" if
-          fields.key?("list-unsub") && unprefixed_headers.keys.any? { |name| name.casecmp?("List-Unsubscribe") }
+          !blank_field?(fields["list-unsub"]) && unprefixed_headers.key?("List-Unsubscribe")
+        raise_on_smtp_headers
       end
 
       def refuse(reason)
@@ -67,7 +81,26 @@ module Sweego
       end
 
       def unsendable_types
-        @unsendable_types ||= body_parts.to_set { |part| part.mime_type || "text/plain" } - BODY_TYPES
+        body_types.uniq - BODY_TYPES
+      end
+
+      def repeated_types
+        body_types.tally.select { |_type, count| count > 1 }.keys
+      end
+
+      def body_types
+        @body_types ||= body_parts.map { |part| part.mime_type || "text/plain" }
+      end
+
+      # An interceptor may redirect mail through the envelope alone, which the SMTP delivery methods honour.
+      def redirected_envelope?
+        header_addresses = [:to, :cc, :bcc].flat_map { |field_name| contacts(field_name) }.map { |contact| contact["email"] }
+        @message.smtp_envelope_to.to_set != header_addresses.to_set
+      end
+
+      def raise_on_smtp_headers
+        options = @message.header.fields.filter_map { |field| OPTION_BY_SMTP_HEADER[field.name.downcase] }
+        refuse "Sweego's API ignores its SMTP headers: set the #{options.join(", ")} options instead" if options.any?
       end
 
       def body_parts
@@ -79,6 +112,8 @@ module Sweego
       def contacts(field_name)
         field = @message[field_name]
         return [] unless field
+        # Mail keeps a header it cannot parse as plain text, without addresses.
+        refuse "#{field.name} is not a list of addresses: #{field.value}" unless field.respond_to?(:addrs)
 
         field.addrs.map { |address| contact(address) }
       end
@@ -124,8 +159,8 @@ module Sweego
 
       def unprefixed_headers
         @unprefixed_headers ||= @message.header.fields
-          .select { |field| UNPREFIXED_HEADERS.include?(field.name.downcase) }
-          .to_h { |field| [field.name, field.value] }
+          .select { |field| UNPREFIXED_HEADER_BY_NAME.key?(field.name.downcase) }
+          .to_h { |field| [UNPREFIXED_HEADER_BY_NAME[field.name.downcase], field.value] }
       end
 
       def raise_on_too_many_headers(prefixed_count)
@@ -134,15 +169,24 @@ module Sweego
         refuse "Sweego takes #{CUSTOM_HEADERS_LIMIT} X- headers at most, this message has #{prefixed_count}"
       end
 
+      # The message's own parts: Mail's attachments list also opens attached emails and lists theirs.
       def attachments
-        @message.attachments.map { |attachment| attachment_payload(attachment) }
+        own_attachments = @message.all_parts.select(&:attachment?)
+        own_attachments.map { |attachment| attachment_payload(attachment) }
       end
 
       def attachment_payload(attachment)
         payload = {"filename" => attachment.filename, "content" => [attachment.body.decoded].pack("m0")}
-        return payload unless attachment.inline?
+        return payload unless shown_in_html?(attachment)
 
         payload.merge("disposition" => "inline", "content_id" => attachment.cid)
+      end
+
+      # An attachment the HTML shows through cid: is inline, whatever its Content-Disposition says.
+      def shown_in_html?(attachment)
+        return true if attachment.inline?
+
+        attachment.has_content_id? && html_body.to_s.include?("cid:#{attachment.cid}")
       end
 
       def sweego_fields

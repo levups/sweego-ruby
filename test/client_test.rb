@@ -96,6 +96,53 @@ class ClientTest < Minitest::Test
     assert Sweego::Client.new(api_key: "key", base_url: "http://localhost:4000/")
   end
 
+  def test_refuses_a_base_url_that_is_not_a_url
+    assert_raises(ArgumentError) { Sweego::Client.new(api_key: "key", base_url: "https://exa mple.com") }
+  end
+
+  def test_reaches_an_ipv6_base_url
+    stub = stub_request(:post, "http://[::1]:4000/send").to_return(body: '{"transaction_id":"t-3"}')
+
+    Sweego::Client.new(api_key: "key", base_url: "http://[::1]:4000").send_email(subject: "Hello")
+
+    assert_requested stub
+  end
+
+  def test_an_accented_error_body_reads_as_utf8
+    stub_request(:post, SEND_URL).to_return(status: 422, body: (+"réservation").force_encoding(Encoding::BINARY))
+
+    error = assert_raises(Sweego::InvalidRequestError) { client.send_email(subject: "Hello") }
+    assert_equal "Échec : #{error.message}", "Échec : Sweego answered 422: réservation"
+  end
+
+  def test_refuses_text_that_is_not_utf8_before_sending
+    assert_raises(Sweego::InvalidMessageError) { client.send_email(subject: (+"R\xE9servation").force_encoding(Encoding::BINARY)) }
+    assert_not_requested :post, SEND_URL
+  end
+
+  def test_a_proxy_refusal_is_a_connection_error
+    stub_request(:post, SEND_URL).to_raise(Net::HTTPFatalError.new("502 Bad Gateway", nil))
+
+    assert_raises(Sweego::ConnectionError) { client.send_email(subject: "Hello") }
+  end
+
+  def test_an_accepted_send_cut_short_is_not_retried
+    server = TCPServer.new("127.0.0.1", 0)
+    Thread.new do
+      connection = server.accept
+      connection.readpartial(65_536)
+      connection.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{\"transaction_id\"")
+      connection.close
+    end
+    WebMock.allow_net_connect!
+    local_client = Sweego::Client.new(api_key: "key", base_url: "http://127.0.0.1:#{server.addr[1]}")
+
+    assert_raises(Sweego::UnreadableAnswerError) { local_client.send_email(subject: "Hello") }
+  ensure
+    WebMock.disable_net_connect!
+    server.close
+  end
+
   def test_needs_an_api_key
     assert_raises(ArgumentError) { Sweego::Client.new(api_key: nil) }
   end

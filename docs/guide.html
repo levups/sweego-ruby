@@ -186,7 +186,7 @@
 
 <span class="n">message</span><span class="p">.</span><span class="nf">sweego_delivery</span><span class="p">.</span><span class="nf">transaction_id</span></code></pre>
         <p>From, To, Cc, Bcc, Reply-To, the subject, the text and HTML parts, the attachments and the <a href="#headers"><code>X-</code> headers</a> become Sweego's fields. A message with only an HTML body sends no text part, and the reverse.</p>
-        <p>Some messages cannot go through Sweego's API, and raise <code>Sweego::InvalidMessageError</code> before anything is sent: one without a To recipient (Sweego needs one, so Cc or Bcc alone is not enough), one with more than one From or Reply-To address, and one with a part that is neither text, HTML nor an attachment, such as a <code>text/calendar</code> invitation. Keep those on SMTP.</p>
+        <p>Some messages cannot go through Sweego's API, and raise <code>Sweego::InvalidMessageError</code> before anything is sent: one without a To recipient (Sweego needs one, so Cc or Bcc alone is not enough), one with more than one From or Reply-To address, one with a part that is neither text, HTML nor an attachment, such as a <code>text/calendar</code> invitation, and one with two text or two HTML parts, since Sweego takes one of each. Keep those on SMTP.</p>
         <table class="options">
           <thead><tr><th scope="col">Setting</th><th scope="col">What it does</th></tr></thead>
           <tbody>
@@ -214,7 +214,7 @@
             <tr><td><code>variables</code><br><code>variables</code></td><td>The values of the template's placeholders.</td></tr>
             <tr><td><code>list_unsubscribe</code><br><code>list-unsub</code></td><td>Your own unsubscribe header, as <code>{method: "one-click", value: "&lt;https://example.com/unsubscribe&gt;"}</code>: Sweego wants the angle brackets, around a URL or around each of a <code>mailto:</code> and a URL (<code>"&lt;mailto:unsubscribe@example.com&gt;,&lt;https://example.com/unsubscribe&gt;"</code>). It replaces Sweego's, and Sweego then stops collecting unsubscribes for that message: leave it out unless you handle them yourself. Set it here or as a <code>List-Unsubscribe</code> header, not both: that raises <code>Sweego::InvalidMessageError</code>.</td></tr>
             <tr><td><code>track_opens</code><br><code>tracking_open</code></td><td><code>false</code> turns off open tracking for this message.</td></tr>
-            <tr><td><code>expires</code><br><code>expires</code></td><td>A date after which the email may be deleted from the inbox: <code>"1 day"</code>, or a date and time such as <code>"2026-08-20 16:31:00"</code>, per Sweego's documentation.</td></tr>
+            <tr><td><code>expires</code><br><code>expires</code></td><td>A date after which the email may be deleted from the inbox: <code>"1 day"</code>, or a date and time such as <code>"2026-08-20 16:31:00"</code>, per Sweego's documentation. A String: a <code>Time</code> raises <code>ArgumentError</code>, since JSON would send it in a format Sweego does not read.</td></tr>
             <tr><td><code>dry_run</code><br><code>dry-run</code></td><td><code>true</code>: Sweego takes the message without delivering it. See <a href="#dry-runs">Dry runs</a>.</td></tr>
           </tbody>
         </table>
@@ -267,13 +267,13 @@
         <table class="options">
           <thead><tr><th scope="col">Error, in <code>Sweego::</code></th><th scope="col">When, and what to do</th></tr></thead>
           <tbody>
-            <tr><td><code>ConnectionError</code></td><td>Timeout, refused or reset connection, TLS failure, or an answer too garbled to read as HTTP. <strong>Send again later.</strong> The email may already have gone out: see <a href="#retries">Retries</a>.</td></tr>
+            <tr><td><code>ConnectionError</code></td><td>Timeout, refused or reset connection, TLS failure, a proxy refusing to connect, or an error answer too garbled to read as HTTP. <strong>Send again later.</strong> The email may already have gone out: see <a href="#retries">Retries</a>.</td></tr>
             <tr><td><code>ServerError</code></td><td>5xx: Sweego failed. <strong>Send again later.</strong></td></tr>
             <tr><td><code>RateLimitError</code></td><td>429: too many requests. <strong>Send again later, more slowly.</strong></td></tr>
             <tr><td><code>AuthenticationError</code></td><td>401: the API key is missing, wrong or revoked. <strong>Fix the key.</strong> Every send fails until then.</td></tr>
             <tr><td><code>ForbiddenError</code></td><td>403: Sweego restricted the account. <strong>Contact Sweego.</strong> Every send fails until they lift it.</td></tr>
             <tr><td><code>InvalidRequestError</code></td><td>400, 404, 409, 413, 422: Sweego refused the message. <strong>Read <code>body</code>, fix the message.</strong> Sending it again as it is fails again.</td></tr>
-            <tr><td><code>InvalidMessageError</code></td><td>The gem found, before sending, a message Sweego cannot take: no To recipient, several From or Reply-To addresses, a part that is neither text, HTML nor an attachment, a sixth <code>X-</code> header or one set twice with different values, <code>List-Unsubscribe</code> set both as a header and as an option. <strong>Fix the message.</strong></td></tr>
+            <tr><td><code>InvalidMessageError</code></td><td>The gem found, before sending, a message Sweego cannot take: no To recipient, several From or Reply-To addresses, a part that is neither text, HTML nor an attachment, two text or two HTML parts, an address Mail cannot parse, an SMTP envelope that differs from To, Cc and Bcc, a sixth <code>X-</code> header or one set twice with different values, one of Sweego's SMTP headers such as <code>X-Swg-Dry-Run</code> (set the matching option instead), <code>List-Unsubscribe</code> set both as a header and as an option, text that is not UTF-8. <strong>Fix the message.</strong></td></tr>
             <tr><td><code>UnreadableAnswerError</code></td><td>Sweego answered 2xx, so it accepted the email, but its answer cannot be read. <strong>Don't send it again</strong>: the email went out, and a retry would send it twice. Check Sweego's logs.</td></tr>
           </tbody>
         </table>
@@ -385,7 +385,7 @@
             <tr><td><code>swg_uid</code></td><td>The message the event is about, as <code>swg_uids</code> named it when you sent it.</td></tr>
             <tr><td><code>idempotency_key</code></td><td>The same on every redelivery of this event: the key to deduplicate on.</td></tr>
             <tr><td><code>recipient</code></td><td>The address the message went to.</td></tr>
-            <tr><td><code>occurred_at</code></td><td>Sweego's <code>timestamp</code>, as a <code>Time</code>.</td></tr>
+            <tr><td><code>occurred_at</code></td><td>Sweego's <code>timestamp</code>, as a <code>Time</code>; <code>nil</code> when it carries no time zone, as in Sweego's SMS events.</td></tr>
             <tr><td><code>event["field"]</code></td><td>Any other field of the payload, such as <code>event["campaign_id"]</code> or <code>event["headers"]</code>.</td></tr>
           </tbody>
         </table>
