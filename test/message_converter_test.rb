@@ -358,6 +358,99 @@ class MessageConverterTest < Minitest::Test
     assert_equal "logo@x.dark", dark["content_id"]
   end
 
+  def test_an_image_whose_content_id_holds_parentheses_or_an_escaped_apostrophe_is_inline
+    message = build_message { body "Hi" }
+    message.attachments["a.png"] = {content: "PNG", content_id: "<logo(1)@example.com>"}
+    message.attachments["b.png"] = {content: "PNG", content_id: "<l'atelier@example.com>"}
+    html = %(<img src="cid:logo(1)@example.com"><img src="cid:l&#39;atelier@example.com">)
+    message.html_part = Mail::Part.new(content_type: "text/html; charset=UTF-8", body: html)
+
+    assert(convert(message)["attachments"].all? { |attachment| attachment["disposition"] == "inline" })
+  end
+
+  def test_refuses_a_line_break_in_a_name_or_a_filename
+    with_name = build_message { body "Hi" }
+    with_name.to = "=?UTF-8?B?#{["Alice\r\nBcc: victim@example.net"].pack("m0")}?= <alice@example.com>"
+    with_filename = Mail.new(<<~EML.gsub("\n", "\r\n"))
+      From: a@example.com
+      To: b@example.com
+      Content-Type: multipart/mixed; boundary=XX
+
+      --XX
+      Content-Type: text/plain
+
+      Hi
+      --XX
+      Content-Type: application/pdf
+      Content-Disposition: attachment; filename*=utf-8''a%0D%0AX-Evil%3A%201.pdf
+
+      %PDF
+      --XX--
+    EML
+
+    [with_name, with_filename].each do |message|
+      assert_raises(Sweego::InvalidMessageError) { convert(message) }
+    end
+  end
+
+  def test_a_blank_option_does_not_stand_for_its_smtp_header
+    message = build_message { body "Hi" }
+    message.header["X-Swg-Dry-Run"] = "1"
+    message.sweego_options = {dry_run: nil}
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_refuses_sweego_options_given_as_a_header
+    message = Mail.new(from: "a@example.com", to: "b@example.com", body: "Hi", sweego_options: {dry_run: true})
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_refuses_an_expires_header_without_the_option
+    message = build_message { body "Hi" }
+    message.header["Expires"] = "Thu, 6 Jun 2024 07:42:00 +0200"
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_refuses_list_unsubscribe_post_next_to_the_option
+    message = build_message { body "Hi" }
+    message.header["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    message.sweego_options = {list_unsubscribe: {method: "one-click", value: "<https://example.com/u>"}}
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_keeps_parentheses_around_a_display_name
+    message = build_message do
+      from %("(Shop) Support (FR)" <shop@example.com>)
+      body "Hi"
+    end
+
+    assert_equal "(Shop) Support (FR)", convert(message).dig("from", "name")
+  end
+
+  def test_sends_the_html_part_the_message_has_now
+    message = build_message do
+      text_part { body "Hi" }
+      html_part {
+        content_type "text/html; charset=UTF-8"
+        body "<p>Before</p>"
+      }
+    end
+    message.parts[1] = Mail::Part.new(content_type: "text/html; charset=UTF-8", body: "<p>After</p>")
+
+    assert_equal "<p>After</p>", convert(message)["message-html"]
+  end
+
+  def test_an_encoded_copy_of_a_header_agrees_with_its_assigned_copy
+    message = Mail.new("From: a@example.com\r\nTo: b@example.com\r\nX-Note: =?UTF-8?Q?Zo=C3=A9?=\r\n\r\nHi")
+    message.header["X-Note"] = "Zoé"
+
+    assert_equal({"Note" => "Zoé"}, convert(message)["headers"])
+  end
+
   def test_expires_is_a_string_sweego_reads
     message = build_message { body "Hi" }
 

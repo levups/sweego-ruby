@@ -7,8 +7,9 @@ module Sweego
     class DeliveryMethod
       attr_accessor :settings
 
+      # Symbol keys, as Mail reads return_response: settings from YAML or a HashWithIndifferentAccess work too.
       def initialize(settings = {})
-        @settings = settings
+        @settings = settings.to_h.transform_keys(&:to_sym)
       end
 
       def deliver!(message)
@@ -21,7 +22,7 @@ module Sweego
       private
 
       def client
-        Client.new(**settings.transform_keys(&:to_sym).slice(:api_key, :base_url).compact)
+        Client.new(**settings.slice(:api_key, :base_url).compact)
       end
     end
   end

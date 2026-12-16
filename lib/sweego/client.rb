@@ -29,6 +29,9 @@ module Sweego
 
     def initialize(api_key: ENV.fetch("SWEEGO_API_KEY", nil), base_url: BASE_URL)
       raise ArgumentError, "Sweego needs an API key: pass api_key: or set SWEEGO_API_KEY" if api_key.to_s.empty?
+      # Net::HTTP's own error would quote the whole key.
+      raise ArgumentError, "The Sweego API key is a String on one line" unless api_key.is_a?(String) &&
+        !api_key.match?(/[\r\n]/)
 
       @api_key = api_key
       @base_uri = origin(base_url)
@@ -57,7 +60,7 @@ module Sweego
 
     # Net::HTTP reads http and https only: another scheme, a typo such as htps:, would go out as plain HTTP.
     def origin?(uri)
-      uri.is_a?(URI::HTTP) && uri.host && uri.path.delete_suffix("/").empty? &&
+      uri.is_a?(URI::HTTP) && !uri.host.to_s.empty? && uri.path.delete_suffix("/").empty? &&
         [uri.userinfo, uri.query, uri.fragment].none?
     end
 
@@ -122,7 +125,7 @@ module Sweego
 
       parsed
     rescue JSON::ParserError, TypeError => exception
-      raise UnreadableAnswerError, "Sweego accepted the send but its answer is unreadable (#{exception.message})"
+      raise UnreadableAnswerError, "Sweego accepted the send but its answer is unreadable (#{exception.message.scrub})"
     end
 
     def error_class(status)

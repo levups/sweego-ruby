@@ -120,6 +120,26 @@ class ClientTest < Minitest::Test
     assert_equal({}, client.send_email(subject: "Hello").swg_uids)
   end
 
+  def test_refuses_an_empty_host
+    ["http://", "https://", "http://:4000"].each do |base_url|
+      assert_raises(ArgumentError, base_url) { Sweego::Client.new(api_key: "key", base_url:) }
+    end
+  end
+
+  def test_refuses_an_api_key_on_two_lines_without_quoting_it
+    error = assert_raises(ArgumentError) { Sweego::Client.new(api_key: "secret-part\nsecond-part") }
+
+    refute_includes error.message, "secret-part"
+    assert_raises(ArgumentError) { Sweego::Client.new(api_key: 42) }
+  end
+
+  def test_an_unreadable_accepted_answer_has_a_valid_message
+    stub_request(:post, SEND_URL).to_return(status: 200, body: (+"R\xE9ponse").force_encoding(Encoding::BINARY))
+
+    error = assert_raises(Sweego::UnreadableAnswerError) { client.send_email(subject: "Hello") }
+    assert_predicate error.message, :valid_encoding?
+  end
+
   def test_reaches_an_ipv6_base_url
     stub = stub_request(:post, "http://[::1]:4000/send").to_return(body: '{"transaction_id":"t-3"}')
 
