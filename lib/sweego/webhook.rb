@@ -22,9 +22,11 @@ module Sweego
     # `headers`: anything answering `[]` with the request's headers (Rails' `request.headers`, a Hash).
     # `secrets`: the secret of each webhook that may post here, base64 as Sweego gives it.
     def self.verify!(headers:, body:, secrets:, now: Time.now)
+      keys = decode_secrets(secrets)
       timestamp = headers[TIMESTAMP_HEADER]
+      raise InvalidSignatureError, "Sweego webhook without a #{TIMESTAMP_HEADER} header" if timestamp.to_s.empty?
       raise InvalidSignatureError, "Sweego webhook too old or from the future" unless fresh?(timestamp, now)
-      raise InvalidSignatureError, "Sweego webhook signature mismatch" unless signed?(headers, body, secrets)
+      raise InvalidSignatureError, "Sweego webhook signature mismatch" unless signed?(headers, body, keys)
 
       Event.parse(body)
     end
@@ -38,11 +40,14 @@ module Sweego
       (now.to_i - timestamp.to_i).abs <= TIMESTAMP_TOLERANCE_SECONDS
     end
 
-    def self.signed?(headers, body, secrets)
+    # Every secret decoded first: a bad one later in the list must fail now, not on the first forged request.
+    def self.decode_secrets(secrets)
       raise ArgumentError, "Sweego webhook secrets are missing" if Array(secrets).empty?
 
-      # Every secret decoded first: a bad one later in the list must fail now, not on the first forged request.
-      keys = Array(secrets).map { |secret| decode_secret(secret) }
+      Array(secrets).map { |secret| decode_secret(secret) }
+    end
+
+    def self.signed?(headers, body, keys)
       signed_content = "#{headers[ID_HEADER]}.#{headers[TIMESTAMP_HEADER]}.#{body}"
       keys.any? do |key|
         OpenSSL.secure_compare(OpenSSL::HMAC.base64digest("SHA256", key, signed_content), headers[SIGNATURE_HEADER].to_s)
@@ -51,15 +56,19 @@ module Sweego
 
     # An empty key would let anyone sign: a blank or malformed secret is a configuration error, raised loudly.
     def self.decode_secret(secret)
-      key = secret.to_s.strip.unpack1("m0")
+      key = base64_secret(secret)
       raise ArgumentError, "A Sweego webhook secret is shorter than Sweego's" if key.bytesize < MINIMUM_SECRET_BYTES
 
       key
+    end
+
+    def self.base64_secret(secret)
+      secret.to_s.strip.unpack1("m0")
     rescue ArgumentError => exception
       raise ArgumentError, "Sweego webhook secrets are base64, as Sweego gives them: #{exception.message}"
     end
 
-    private_class_method :fresh?, :signed?, :decode_secret
+    private_class_method :fresh?, :decode_secrets, :signed?, :decode_secret, :base64_secret
 
     # One webhook: https://learn.sweego.io/docs/webhooks/payload
     Event = Data.define(:type, :swg_uid, :idempotency_key, :recipient, :occurred_at, :payload) do
@@ -72,7 +81,7 @@ module Sweego
           swg_uid: payload["swg_uid"],
           idempotency_key: payload["idempotency_key"],
           recipient: payload["recipient"],
-          occurred_at: payload["timestamp"] && Time.iso8601(payload["timestamp"]),
+          occurred_at: parse_timestamp(payload["timestamp"]),
           payload:
         )
       rescue JSON::ParserError, ArgumentError, TypeError => exception
@@ -82,7 +91,15 @@ module Sweego
       def self.event?(payload)
         payload.is_a?(Hash) && payload.key?("event_type")
       end
-      private_class_method :event?
+
+      # Sweego's SMS events carry no offset ("2024-09-02T16:03:05"): Ruby would read them in the server's zone.
+      def self.parse_timestamp(timestamp)
+        return if timestamp.nil?
+
+        time = Time.iso8601(timestamp)
+        time if timestamp.match?(/(Z|[+-]\d\d:?\d\d)\z/i)
+      end
+      private_class_method :event?, :parse_timestamp
 
       def [](key)
         payload[key.to_s]

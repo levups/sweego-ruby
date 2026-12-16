@@ -217,6 +217,76 @@ class MessageConverterTest < Minitest::Test
     assert_raises(Sweego::InvalidMessageError) { convert(message) }
   end
 
+  def test_refuses_an_address_mail_cannot_read
+    message = build_message { body "Hi" }
+    message[:reply_to] = "Bob <bob@example.com"
+
+    error = assert_raises(Sweego::InvalidMessageError) { convert(message) }
+    assert_includes error.message, "Reply-To"
+  end
+
+  def test_refuses_an_envelope_redirected_away_from_the_headers
+    message = build_message { body "Hi" }
+    message.smtp_envelope_to = "qa@example.com"
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_refuses_a_second_text_part_it_would_drop
+    message = build_message { body "Hi" }
+    message.add_part(Mail::Part.new(body: "Text before the image."))
+    message.add_part(Mail::Part.new(body: "Text after the image."))
+
+    assert_raises(Sweego::InvalidMessageError) { convert(message) }
+  end
+
+  def test_refuses_sweegos_smtp_headers_naming_the_option_to_use
+    message = build_message { body "Hi" }
+    message.header["X-Swg-Dry-Run"] = "yes"
+
+    error = assert_raises(Sweego::InvalidMessageError) { convert(message) }
+    assert_includes error.message, "dry_run"
+  end
+
+  def test_sends_list_unsubscribe_under_its_own_spelling
+    message = build_message { body "Hi" }
+    message[:list_unsubscribe] = "<mailto:unsubscribe@example.com>"
+    message.sweego_options = {list_unsubscribe: nil}
+
+    assert_equal({"List-Unsubscribe" => "<mailto:unsubscribe@example.com>"}, convert(message)["headers"])
+  end
+
+  def test_an_attachment_the_html_shows_is_inline
+    message = build_message { body "Hi" }
+    message.attachments["logo.png"] = "PNG"
+    message.html_part = Mail::Part.new(content_type: "text/html; charset=UTF-8", body: %(<img src="#{message.attachments["logo.png"].url}">))
+
+    logo = convert(message)["attachments"].first
+
+    assert_equal "inline", logo["disposition"]
+    assert_equal message.attachments["logo.png"].cid, logo["content_id"]
+  end
+
+  def test_an_attached_email_travels_whole
+    forwarded = Mail.new { body "See the invoice" }
+    forwarded.attachments["invoice.pdf"] = "%PDF-1.7"
+    message = build_message { text_part { body "Forwarded" } }
+    message.attachments["forwarded.eml"] = forwarded.encoded
+
+    assert_equal ["forwarded.eml"], convert(message)["attachments"].map { |attachment| attachment["filename"] }
+  end
+
+  def test_takes_options_with_string_keys
+    message = build_message { body "Hi" }
+    # Stands in for a HashWithIndifferentAccess, whose transform_keys keeps String keys: only to_h gives a Hash.
+    indifferent_options = Struct.new(:to_h).new({"campaign_id" => "spring"})
+    message.sweego_options = indifferent_options
+
+    assert_equal "spring", convert(message)["campaign-id"]
+    message.sweego_options = nil
+    refute convert(message).key?("campaign-id")
+  end
+
   def test_expires_is_a_string_sweego_reads
     message = build_message { body "Hi" }
 

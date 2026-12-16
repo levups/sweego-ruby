@@ -75,7 +75,7 @@ content id) become Sweego's fields. `sweego_options` takes:
 | `template_id`, `variables` | `template-id`, `variables`: the template replaces the message's bodies (a blank id keeps them) |
 | `list_unsubscribe` | `list-unsub` (`{method: "one-click", value: "<https://example.com/unsubscribe>"}`): replaces Sweego's own unsubscribe handling |
 | `track_opens` | `tracking_open` |
-| `expires` | `expires` (`"1 day"` or `"2026-08-20 16:31:00"`) |
+| `expires` | `expires`, a String (`"1 day"` or `"2026-08-20 16:31:00"`) |
 | `dry_run` | `dry-run`: Sweego checks the message without sending it |
 
 An unknown option raises `ArgumentError` as soon as it is set, not at delivery: a typo fails in tests and in
@@ -90,15 +90,21 @@ cannot be set through the API as far as Sweego's documentation tells: threading 
 What Sweego cannot send raises `Sweego::InvalidMessageError` before anything is sent:
 
 - a message without a To recipient (Cc or Bcc alone), or with more than one From or Reply-To address;
-- a part that is neither text, HTML nor an attachment, such as a `text/calendar` invitation;
+- an address header Mail cannot parse, such as `Bob <bob@example.com`;
+- an SMTP envelope (`smtp_envelope_to`) that differs from To, Cc and Bcc: Sweego sends to the headers;
+- a part that is neither text, HTML nor an attachment, such as a `text/calendar` invitation, or a second text or
+  HTML part;
 - a sixth `X-` header, or the same `X-` header twice with different values;
-- `List-Unsubscribe` set both as a header and as the `list_unsubscribe` option.
+- Sweego's SMTP headers (`X-Swg-Dry-Run`, `X-Swg-Dis-T-O`, `X-Campaign-Id`, `X-Campaign-Tags`,
+  `X-Campaign-Type`): the API ignores them, set the matching option;
+- `List-Unsubscribe` set both as a header and as the `list_unsubscribe` option;
+- text that is not UTF-8.
 
 ## Errors
 
 | Error | When | Send again? |
 | --- | --- | --- |
-| `Sweego::ConnectionError` | timeout, refused or reset connection, TLS, garbled answer | yes |
+| `Sweego::ConnectionError` | timeout, refused or reset connection, TLS, a proxy refusing to connect, an error answer too garbled to read | yes |
 | `Sweego::ServerError` | 5xx | yes |
 | `Sweego::RateLimitError` | 429 | yes |
 | `Sweego::AuthenticationError` | 401: wrong or revoked API key | after fixing the key |
@@ -287,7 +293,7 @@ message.sweego_delivery.transaction_id
 
 From, To, Cc, Bcc, Reply-To, the subject, the text and HTML parts, the attachments and the [`X-` headers](https://levups.github.io/sweego-ruby/guide.html#headers) become Sweego's fields. A message with only an HTML body sends no text part, and the reverse.
 
-Some messages cannot go through Sweego's API, and raise `Sweego::InvalidMessageError` before anything is sent: one without a To recipient (Sweego needs one, so Cc or Bcc alone is not enough), one with more than one From or Reply-To address, and one with a part that is neither text, HTML nor an attachment, such as a `text/calendar` invitation. Keep those on SMTP.
+Some messages cannot go through Sweego's API, and raise `Sweego::InvalidMessageError` before anything is sent: one without a To recipient (Sweego needs one, so Cc or Bcc alone is not enough), one with more than one From or Reply-To address, one with a part that is neither text, HTML nor an attachment, such as a `text/calendar` invitation, and one with two text or two HTML parts, since Sweego takes one of each. Keep those on SMTP.
 
 | Setting | What it does |
 | --- | --- |
@@ -310,7 +316,7 @@ With the mail gem, Sweego's own options go in `message.sweego_options`, a hash s
 | `variables` `variables` | The values of the template's placeholders. |
 | `list_unsubscribe` `list-unsub` | Your own unsubscribe header, as `{method: "one-click", value: "<https://example.com/unsubscribe>"}`: Sweego wants the angle brackets, around a URL or around each of a `mailto:` and a URL (`"<mailto:unsubscribe@example.com>,<https://example.com/unsubscribe>"`). It replaces Sweego's, and Sweego then stops collecting unsubscribes for that message: leave it out unless you handle them yourself. Set it here or as a `List-Unsubscribe` header, not both: that raises `Sweego::InvalidMessageError`. |
 | `track_opens` `tracking_open` | `false` turns off open tracking for this message. |
-| `expires` `expires` | A date after which the email may be deleted from the inbox: `"1 day"`, or a date and time such as `"2026-08-20 16:31:00"`, per Sweego's documentation. |
+| `expires` `expires` | A date after which the email may be deleted from the inbox: `"1 day"`, or a date and time such as `"2026-08-20 16:31:00"`, per Sweego's documentation. A String: a `Time` raises `ArgumentError`, since JSON would send it in a format Sweego does not read. |
 | `dry_run` `dry-run` | `true`: Sweego takes the message without delivering it. See [Dry runs](https://levups.github.io/sweego-ruby/guide.html#dry-runs). |
 
 An option the gem doesn't know raises `ArgumentError` as soon as it is set, on the `sweego_options =` line rather than at delivery: a typo fails in your tests and in development too, where the message rarely goes through Sweego, instead of quietly dropping a setting.
@@ -358,13 +364,13 @@ Every error inherits from `Sweego::Error`. Those that come from an answer of the
 
 | Error, in `Sweego::` | When, and what to do |
 | --- | --- |
-| `ConnectionError` | Timeout, refused or reset connection, TLS failure, or an answer too garbled to read as HTTP. **Send again later.** The email may already have gone out: see [Retries](https://levups.github.io/sweego-ruby/guide.html#retries). |
+| `ConnectionError` | Timeout, refused or reset connection, TLS failure, a proxy refusing to connect, or an error answer too garbled to read as HTTP. **Send again later.** The email may already have gone out: see [Retries](https://levups.github.io/sweego-ruby/guide.html#retries). |
 | `ServerError` | 5xx: Sweego failed. **Send again later.** |
 | `RateLimitError` | 429: too many requests. **Send again later, more slowly.** |
 | `AuthenticationError` | 401: the API key is missing, wrong or revoked. **Fix the key.** Every send fails until then. |
 | `ForbiddenError` | 403: Sweego restricted the account. **Contact Sweego.** Every send fails until they lift it. |
 | `InvalidRequestError` | 400, 404, 409, 413, 422: Sweego refused the message. **Read `body`, fix the message.** Sending it again as it is fails again. |
-| `InvalidMessageError` | The gem found, before sending, a message Sweego cannot take: no To recipient, several From or Reply-To addresses, a part that is neither text, HTML nor an attachment, a sixth `X-` header or one set twice with different values, `List-Unsubscribe` set both as a header and as an option. **Fix the message.** |
+| `InvalidMessageError` | The gem found, before sending, a message Sweego cannot take: no To recipient, several From or Reply-To addresses, a part that is neither text, HTML nor an attachment, two text or two HTML parts, an address Mail cannot parse, an SMTP envelope that differs from To, Cc and Bcc, a sixth `X-` header or one set twice with different values, one of Sweego's SMTP headers such as `X-Swg-Dry-Run` (set the matching option instead), `List-Unsubscribe` set both as a header and as an option, text that is not UTF-8. **Fix the message.** |
 | `UnreadableAnswerError` | Sweego answered 2xx, so it accepted the email, but its answer cannot be read. **Don't send it again**: the email went out, and a retry would send it twice. Check Sweego's logs. |
 
 The first three include `Sweego::TransientError`: rescue that module to catch every error worth a retry, and nothing else.
@@ -485,7 +491,7 @@ end
 | `swg_uid` | The message the event is about, as `swg_uids` named it when you sent it. |
 | `idempotency_key` | The same on every redelivery of this event: the key to deduplicate on. |
 | `recipient` | The address the message went to. |
-| `occurred_at` | Sweego's `timestamp`, as a `Time`. |
+| `occurred_at` | Sweego's `timestamp`, as a `Time`; `nil` when it carries no time zone, as in Sweego's SMS events. |
 | `event["field"]` | Any other field of the payload, such as `event["campaign_id"]` or `event["headers"]`. |
 
 | Predicate | Sweego event |
