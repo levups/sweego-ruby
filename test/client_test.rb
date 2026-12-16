@@ -112,11 +112,14 @@ class ClientTest < Minitest::Test
     stub_request(:post, SEND_URL).to_return(status: 422, body: (+"réservation").force_encoding(Encoding::BINARY))
 
     error = assert_raises(Sweego::InvalidRequestError) { client.send_email(subject: "Hello") }
-    assert_equal "Échec : #{error.message}", "Échec : Sweego answered 422: réservation"
+    assert_equal "réservation", error.body
+    assert_equal Encoding::UTF_8, error.message.encoding
   end
 
   def test_refuses_text_that_is_not_utf8_before_sending
-    assert_raises(Sweego::InvalidMessageError) { client.send_email(subject: (+"R\xE9servation").force_encoding(Encoding::BINARY)) }
+    latin1_subject = (+"R\xE9servation").force_encoding(Encoding::BINARY)
+
+    assert_raises(Sweego::InvalidMessageError) { client.send_email(subject: latin1_subject) }
     assert_not_requested :post, SEND_URL
   end
 
@@ -134,7 +137,7 @@ class ClientTest < Minitest::Test
       connection.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{\"transaction_id\"")
       connection.close
     end
-    WebMock.allow_net_connect!
+    WebMock.disable_net_connect!(allow_localhost: true)
     local_client = Sweego::Client.new(api_key: "key", base_url: "http://127.0.0.1:#{server.addr[1]}")
 
     assert_raises(Sweego::UnreadableAnswerError) { local_client.send_email(subject: "Hello") }
