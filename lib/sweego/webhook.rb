@@ -46,7 +46,8 @@ module Sweego
     end
 
     def self.signed?(headers, body, keys)
-      signed_content = "#{headers[ID_HEADER]}.#{headers[TIMESTAMP_HEADER]}.#{body}"
+      # Bytes: a UTF-8 header next to a BINARY body would not concatenate.
+      signed_content = [headers[ID_HEADER], headers[TIMESTAMP_HEADER], body].map { |part| part.to_s.b }.join(".")
       keys.any? do |key|
         OpenSSL.secure_compare(OpenSSL::HMAC.base64digest("SHA256", key, signed_content), headers[SIGNATURE_HEADER].to_s)
       end
@@ -78,7 +79,8 @@ module Sweego
           type: payload["event_type"],
           swg_uid: payload["swg_uid"],
           idempotency_key: payload["idempotency_key"],
-          recipient: payload["recipient"],
+          # An inbound email names its addresses in to, a list of email and name pairs.
+          recipient: payload["recipient"] || payload.dig("to", 0, "email"),
           occurred_at: parse_timestamp(payload["timestamp"]),
           payload:
         )

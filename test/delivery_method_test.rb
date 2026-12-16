@@ -38,6 +38,26 @@ class DeliveryMethodTest < Minitest::Test
     ENV["SWEEGO_API_KEY"] = api_key_before
   end
 
+  def test_reads_settings_with_string_keys
+    stub = stub_request(:post, "http://mock.sweego.invalid/send").to_return(body: '{"transaction_id":"t-9"}')
+    message = build_message
+    message.delivery_method(Sweego::Mail::DeliveryMethod, "api_key" => "key", "base_url" => "http://mock.sweego.invalid")
+
+    message.deliver
+
+    assert_requested stub
+  end
+
+  def test_a_failed_send_leaves_no_earlier_delivery_behind
+    stub_send
+    message = build_message
+    message.deliver
+    stub_request(:post, SEND_URL).to_return(status: 502)
+
+    assert_raises(Sweego::ServerError) { message.deliver }
+    assert_nil message.sweego_delivery
+  end
+
   def test_returns_the_delivery_with_the_mail_gems_return_response
     stub_send
     message = build_message

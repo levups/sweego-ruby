@@ -48,11 +48,17 @@ module Sweego
 
     def origin(base_url)
       uri = URI(base_url)
-      return uri if uri.host && uri.path.delete_suffix("/").empty?
+      return uri if origin?(uri)
 
-      raise ArgumentError, "base_url is an origin, scheme://host[:port], without a path: #{base_url.inspect}"
-    rescue URI::InvalidURIError => exception
+      raise ArgumentError, "base_url is an origin, http(s)://host[:port], and nothing more: #{base_url.inspect}"
+    rescue URI::Error => exception
       raise ArgumentError, "base_url is not a URL: #{exception.message}"
+    end
+
+    # Any other scheme would send the API key in clear text.
+    def origin?(uri)
+      uri.is_a?(URI::HTTP) && uri.host && uri.path.delete_suffix("/").empty? &&
+        [uri.userinfo, uri.query, uri.fragment].none?
     end
 
     def email_payload(payload)
@@ -67,8 +73,8 @@ module Sweego
 
     def json(payload)
       JSON.generate(payload)
-    rescue JSON::GeneratorError => exception
-      raise InvalidMessageError, "Sweego takes UTF-8 text: #{exception.message}"
+    rescue JSON::GeneratorError, JSON::NestingError => exception
+      raise InvalidMessageError, "The payload cannot be sent as JSON: #{exception.message}"
     end
 
     # hostname, not host: an IPv6 host keeps its brackets.

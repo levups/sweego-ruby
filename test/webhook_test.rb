@@ -83,6 +83,21 @@ class WebhookTest < Minitest::Test
     assert_nil event.occurred_at
   end
 
+  def test_an_accented_header_next_to_a_binary_body_is_a_signature_mismatch
+    headers = {"webhook-id" => "é", "webhook-timestamp" => NOW.to_i.to_s, "webhook-signature" => "forged"}
+    body = '{"event_type":"delivered","recipient":"zoé@example.com"}'.b
+
+    assert_raises(Sweego::Webhook::InvalidSignatureError) do
+      Sweego::Webhook.verify!(headers:, body:, secrets: [SECRET], now: NOW)
+    end
+  end
+
+  def test_an_inbound_email_names_its_recipient_in_to
+    event = Sweego::Webhook::Event.parse('{"event_type":"email_inbound","to":[{"email":"reply-42@example.com"}]}')
+
+    assert_equal "reply-42@example.com", event.recipient
+  end
+
   def test_refuses_a_signed_body_that_is_not_an_event
     ["[]", "{}", "not json", '{"event_type":"delivered","timestamp":"yesterday"}',
       '{"event_type":"delivered","timestamp":1734000000}'].each do |body|

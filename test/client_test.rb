@@ -100,6 +100,26 @@ class ClientTest < Minitest::Test
     assert_raises(ArgumentError) { Sweego::Client.new(api_key: "key", base_url: "https://exa mple.com") }
   end
 
+  def test_refuses_a_base_url_that_would_send_the_key_in_clear_text_or_drop_parts
+    ["htps://api.sweego.io", "//api.sweego.io", "ftp://api.sweego.io", "https://user@api.sweego.io",
+      "https://api.sweego.io?x=1", "mailto://api.sweego.io"].each do |base_url|
+      assert_raises(ArgumentError, base_url) { Sweego::Client.new(api_key: "key", base_url:) }
+    end
+  end
+
+  def test_refuses_a_payload_json_cannot_hold
+    variables = {}
+    variables["self"] = variables
+
+    assert_raises(Sweego::InvalidMessageError) { client.send_email(variables:) }
+  end
+
+  def test_swg_uids_is_always_a_hash
+    stub_send(body: {transaction_id: "t-1", swg_uids: nil})
+
+    assert_equal({}, client.send_email(subject: "Hello").swg_uids)
+  end
+
   def test_reaches_an_ipv6_base_url
     stub = stub_request(:post, "http://[::1]:4000/send").to_return(body: '{"transaction_id":"t-3"}')
 
@@ -113,7 +133,7 @@ class ClientTest < Minitest::Test
 
     error = assert_raises(Sweego::InvalidRequestError) { client.send_email(subject: "Hello") }
     assert_equal "réservation", error.body
-    assert_equal Encoding::UTF_8, error.message.encoding
+    assert_equal "Sweego answered 422: réservation", error.message
   end
 
   def test_refuses_text_that_is_not_utf8_before_sending
