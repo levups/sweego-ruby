@@ -125,6 +125,7 @@ module Sweego
 
       parsed
     rescue JSON::ParserError, TypeError => exception
+      # json quotes raw body bytes as UTF-8 without checking them.
       raise UnreadableAnswerError, "Sweego accepted the send but its answer is unreadable (#{exception.message.scrub})"
     end
 
